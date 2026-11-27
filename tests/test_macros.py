@@ -24,6 +24,46 @@ def state(s):
     return printer_with(**{"print_stats|state": s})
 
 
+class Camera(unittest.TestCase):
+    def remote(self, name, params):
+        run = render(name, params, state("standby"))
+        self.assertEqual(len(run.remote), 1, run.remote)
+        return run.remote[0]
+
+    def test_calls(self):
+        self.assertEqual(self.remote("KILN_CAMERA_STATUS", {}),
+                         ("kiln_macro_pack_camera", {"action": "status"}))
+        self.assertEqual(
+            self.remote("KILN_CAMERA_SNAPSHOT", {"CAMERA": "2", "LIGHT": "1"}),
+            ("kiln_macro_pack_camera", {"action": "snapshot", "camera": 2,
+                                        "light": 1}))
+        self.assertEqual(self.remote("KILN_CAMERA_AUTO", {}),
+                         ("kiln_macro_pack_camera", {"action": "status"}))
+        self.assertEqual(
+            self.remote("KILN_CAMERA_AUTO", {"SNAP": "Both"}),
+            ("kiln_macro_pack_camera", {"action": "auto", "snap": "both",
+                                        "light": ""}))
+        self.assertEqual(
+            self.remote("KILN_CAMERA_AUTO", {"LIGHT": "1"}),
+            ("kiln_macro_pack_camera", {"action": "auto", "snap": None,
+                                        "light": "1"}))
+        for name, action in (("KILN_CAMERA_ON", "start"),
+                             ("KILN_CAMERA_OFF", "stop"),
+                             ("KILN_CAMERA_RESTART", "restart")):
+            self.assertEqual(self.remote(name, {}),
+                             ("kiln_macro_pack_camera", {"action": action}))
+
+    def test_bad_values(self):
+        for name, params in (("KILN_CAMERA_SNAPSHOT", {"CAMERA": "3"}),
+                             ("KILN_CAMERA_SNAPSHOT", {"CAMERA": "x"}),
+                             ("KILN_CAMERA_SNAPSHOT", {"LIGHT": "2"}),
+                             ("KILN_CAMERA_AUTO", {"SNAP": "always"}),
+                             ("KILN_CAMERA_AUTO", {"LIGHT": "on"})):
+            with self.subTest(name=name, params=params):
+                with self.assertRaises(ActionError):
+                    render(name, params, state("standby"))
+
+
 class Refusals(unittest.TestCase):
     # What moves, heats or changes the machine: refused in a print, before
     # anything is sent (the render raises)
@@ -42,6 +82,9 @@ class Refusals(unittest.TestCase):
         ("KILN_NOZZLE_SIZE", {"SIZE": "0.6"}),
         ("KILN_NOZZLE_SIZE", {"SIZE": "0.6", "CONFIRM": "1"}),
         ("KILN_PID_TUNE", {"CONFIRM": "1"}),
+        ("KILN_CAMERA_ON", {}),
+        ("KILN_CAMERA_OFF", {}),
+        ("KILN_CAMERA_RESTART", {}),
     ]
 
     def test_refused_in_a_print(self):
@@ -56,7 +99,7 @@ class Refusals(unittest.TestCase):
         for name, params in self.CASES:
             with self.subTest(name=name, params=params):
                 run = render(name, params, state("standby"))
-                self.assertTrue(run.lines)
+                self.assertTrue(run.lines or run.remote)
 
     def test_allowed_in_a_print(self):
         # Settings and stops stay usable during a print
@@ -68,7 +111,10 @@ class Refusals(unittest.TestCase):
                              ("KILN_IFS_TOOL_MAP", {}),
                              ("KILN_IFS_STOP", {}),
                              ("KILN_NOZZLE_SIZE", {}),
-                             ("KILN_MACRO_PACK_UI", {})]:
+                             ("KILN_MACRO_PACK_UI", {}),
+                             ("KILN_CAMERA_STATUS", {}),
+                             ("KILN_CAMERA_SNAPSHOT", {"LIGHT": "1"}),
+                             ("KILN_CAMERA_AUTO", {"SNAP": "end"})]:
             for s in BUSY:
                 with self.subTest(name=name, state=s):
                     run = render(name, params, state(s))

@@ -47,7 +47,10 @@ import asyncio
 import copy
 import json
 import logging
+import os
 import pathlib
+import re
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 NS = "kiln_macro_pack"
@@ -71,6 +74,25 @@ MAINSAIL_LAYOUTS = ("mobileLayout", "tabletLayout1", "tabletLayout2",
 # starts. Without settings yet, look again this often, this many times.
 RETRY_S = 10.
 RETRIES = 36
+
+# Camera (KILN_CAMERA_*): Kiln OS runs one ustreamer per USB camera
+# (S64ad5x-camera), camera n on 127.0.0.1:8089+n, at most two; its
+# /snapshot is a JPEG, its /state a JSON. The cameras are started,
+# stopped and restarted as Moonraker's service "ad5x-camera" through Kiln
+# OS's root agent (the provider kiln_agent), which refuses while a print
+# may run.
+CAMERA_REMOTE = "kiln_macro_pack_camera"
+CAMERA_PORTS = {1: 8090, 2: 8091}
+CAMERA_SERVICE = "ad5x-camera"
+# Snapshots: in the config folder (Fluidd and Mainsail list and download
+# it), only the newest SNAP_KEEP of the pack's own files kept
+SNAP_DIR = "snapshots"
+SNAP_KEEP = 50
+SNAP_NAME = re.compile(r"^\d{8}-\d{6}(-[A-Za-z0-9_.-]+)?-cam[12]\.jpg$")
+# The chamber light needs a moment before the camera sees it (auto
+# exposure)
+LIGHT_SETTLE_S = 2.0
+CAMERA_AUTO = ("off", "end", "first_layer", "both")
 
 
 def load_spec(path: pathlib.Path = SPEC) -> Dict[str, Any]:
@@ -418,6 +440,61 @@ def status_lines(fl: Any, ms: Any, rec: Dict[str, Any],
     return lines
 
 
+# Camera
+
+def snap_name(when: float, cam: int, tag: str = "") -> str:
+    """The snapshot's file name: time, then TAG (the print's name and the
+    moment, made safe for a file name), then the camera"""
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(when))
+    tag = re.sub(r"[^A-Za-z0-9_.-]+", "_", tag).strip("._-")[:60]
+    return "%s%s-cam%d.jpg" % (stamp, "-" + tag if tag else "", cam)
+
+
+def prune_snapshots(folder: pathlib.Path, keep: int = SNAP_KEEP
+                    ) -> List[str]:
+    """Delete the pack's oldest snapshots (by name: they start with the
+    time) beyond KEEP; other files in the folder are never touched"""
+    try:
+        mine = sorted(f.name for f in folder.iterdir()
+                      if f.is_file() and SNAP_NAME.match(f.name))
+    except OSError:
+        return []
+    gone = mine[:-keep] if len(mine) > keep else []
+    for name in gone:
+        try:
+            (folder / name).unlink()
+        except OSError:
+            pass
+    return gone
+
+
+def camera_line(cam: int, st: Any) -> str:
+    """One console line for camera CAM from its ustreamer /state (None:
+    no answer)"""
+    if not isinstance(st, dict) or not st.get("ok"):
+        return "Camera %d: not running" % (cam,)
+    r = st.get("result") or {}
+    src = r.get("source") or {}
+    res = src.get("resolution") or {}
+    clients = (r.get("stream") or {}).get("clients", 0)
+    return ("Camera %d: %s, %sx%s, %s fps set, %s fps from the camera, "
+            "%s watching" % (cam, "on" if src.get("online") else
+                             "running but no picture",
+                             res.get("width", "?"), res.get("height", "?"),
+                             src.get("desired_fps", "?"),
+                             src.get("captured_fps", "?"), clients))
+
+
+def camera_auto(value: Any) -> Dict[str, Any]:
+    """The saved KILN_CAMERA_AUTO setting, checked"""
+    out = {"snap": "off", "light": False}
+    if isinstance(value, dict):
+        if value.get("snap") in CAMERA_AUTO:
+            out["snap"] = value["snap"]
+        out["light"] = bool(value.get("light"))
+    return out
+
+
 class MacroPack:
     def __init__(self, config: Any) -> None:
         self.server = config.get_server()
@@ -437,9 +514,25 @@ class MacroPack:
             except Exception:
                 logging.exception("kiln_macro_pack: database namespace")
         self.server.register_remote_method(REMOTE, self._remote_ui)
+        self.server.register_remote_method(CAMERA_REMOTE,
+                                           self._remote_camera)
+        self.http = self.server.lookup_component("http_client", None)
+        self.auto = camera_auto(None)
+        self.layer_done = False
+        self.job_name = ""
+        self.snap_lock = asyncio.Lock()
+        self.server.register_event_handler("job_state:state_changed",
+                                           self._on_job_state)
+        self.server.register_event_handler("job_state:layer_changed",
+                                           self._on_layer)
 
     async def component_init(self) -> None:
         # Never stops Moonraker: a failure is a log line
+        if self.db is not None:
+            try:
+                self.auto = camera_auto(await self._get(NS, "camera_auto"))
+            except Exception:
+                logging.exception("kiln_macro_pack: camera_auto")
         try:
             missing = await self.apply()
         except Exception:
@@ -564,6 +657,209 @@ class MacroPack:
             if not line.startswith("!!"):
                 line = "// " + line
             self.server.send_event("server:gcode_response", line)
+
+    # Camera
+
+    def _say(self, lines: List[str]) -> None:
+        for line in lines:
+            if not line.startswith("!!"):
+                line = "// " + line
+            self.server.send_event("server:gcode_response", line)
+
+    async def _fetch(self, cam: int, path: str, timeout: float = 5.
+                     ) -> Optional[bytes]:
+        """GET PATH from camera CAM's ustreamer; None when it doesn't
+        answer"""
+        port = CAMERA_PORTS.get(cam)
+        if port is None or self.http is None:
+            return None
+        try:
+            resp = await self.http.get(
+                "http://127.0.0.1:%d%s" % (port, path),
+                connect_timeout=timeout, request_timeout=timeout,
+                attempts=1, enable_cache=False)
+        except Exception:
+            return None
+        if resp.has_error() or resp.status_code != 200:
+            return None
+        return resp.content
+
+    async def _state(self, cam: int) -> Any:
+        raw = await self._fetch(cam, "/state")
+        try:
+            return json.loads(raw) if raw else None
+        except ValueError:
+            return None
+
+    def _snap_folder(self) -> pathlib.Path:
+        fm = self.server.lookup_component("file_manager")
+        return pathlib.Path(fm.get_directory("config")) / SNAP_DIR
+
+    async def _light(self, white: Optional[float] = None
+                     ) -> Optional[float]:
+        """The chamber light's white now (None: no light); with WHITE,
+        set it first"""
+        kapis = self.server.lookup_component("klippy_apis")
+        try:
+            st = await kapis.query_objects({"led chamber_led": None})
+            now = float(st["led chamber_led"]["color_data"][0][3])
+        except Exception:
+            return None
+        if white is not None:
+            await kapis.run_gcode("SET_LED LED=chamber_led WHITE=%.3f"
+                                  % (white,))
+        return now
+
+    async def snapshot(self, cam: int, light: bool, tag: str = ""
+                       ) -> List[str]:
+        """Save camera CAM's picture; the console lines saying where"""
+        async with self.snap_lock:
+            before = None
+            if light:
+                before = await self._light(1.0)
+                if before is None:
+                    light = False
+                elif before < 1.0:
+                    await asyncio.sleep(LIGHT_SETTLE_S)
+            try:
+                jpeg = await self._fetch(cam, "/snapshot", timeout=10.)
+            finally:
+                if light and before is not None and before < 1.0:
+                    try:
+                        await self._light(before)
+                    except Exception:
+                        logging.exception("kiln_macro_pack: light back")
+            if not jpeg or not jpeg.startswith(b"\xff\xd8"):
+                return ["!! KILN_CAMERA_SNAPSHOT: camera %d gives no picture "
+                        "(KILN_CAMERA_STATUS)" % (cam,)]
+            folder = self._snap_folder()
+            name = snap_name(time.time(), cam, tag)
+            loop = asyncio.get_running_loop()
+
+            def write() -> None:
+                folder.mkdir(parents=True, exist_ok=True)
+                tmp = folder / (".tmp-" + name)
+                tmp.write_bytes(jpeg)
+                os.replace(tmp, folder / name)
+                prune_snapshots(folder)
+            await loop.run_in_executor(None, write)
+            logging.info("kiln_macro_pack: snapshot %s", name)
+            return ["Snapshot saved: %s/%s (%d KB)" % (SNAP_DIR, name,
+                                                      len(jpeg) // 1024)]
+
+    async def camera_status(self) -> List[str]:
+        lines = [camera_line(c, await self._state(c)) for c in CAMERA_PORTS]
+        a = self.auto
+        lines.append("Auto snapshots: %s%s" % (
+            {"off": "off", "end": "when a print ends",
+             "first_layer": "after the first layer",
+             "both": "after the first layer and when a print ends"}
+            [a["snap"]], ", with the light" if a["light"] and
+            a["snap"] != "off" else ""))
+        try:
+            n = len([f for f in self._snap_folder().iterdir()
+                     if SNAP_NAME.match(f.name)])
+        except OSError:
+            n = 0
+        lines.append("Snapshots kept: %d of %d, in the config folder: %s/"
+                     % (n, SNAP_KEEP, SNAP_DIR))
+        return lines
+
+    async def camera_service(self, action: str) -> List[str]:
+        machine = self.server.lookup_component("machine", None)
+        prov = machine.get_system_provider() if machine else None
+        if type(prov).__name__ != "KilnAgentProvider":
+            return ["!! KILN_CAMERA_%s: needs Kiln OS's camera service"
+                    % (action.upper(),)]
+        try:
+            await prov.do_service_action(action, CAMERA_SERVICE)
+        except Exception as e:
+            return ["!! KILN_CAMERA_%s: %s" % (action.upper(), e)]
+        if action == "stop":
+            return ["Cameras off (until KILN_CAMERA_ON or the next start "
+                    "of the printer)"]
+        await asyncio.sleep(3.)
+        return [camera_line(c, await self._state(c)) for c in CAMERA_PORTS]
+
+    async def set_auto(self, snap: Any, light: Any) -> List[str]:
+        a = dict(self.auto)
+        if snap is not None:
+            snap = str(snap).strip().lower()
+            if snap not in CAMERA_AUTO:
+                return ["!! KILN_CAMERA_AUTO: SNAP=off, end, first_layer or "
+                        "both"]
+            a["snap"] = snap
+        if light is not None:
+            a["light"] = str(light).strip() in ("1", "true", "yes", "on")
+        self.auto = a
+        if self.db is not None:
+            await self.db.insert_item(NS, "camera_auto", a)
+        return (await self.camera_status())[-2:-1]
+
+    async def _remote_camera(self, action: Any = "status", camera: Any = 1,
+                             light: Any = 0, snap: Any = None) -> None:
+        action = str(action or "status").strip().lower()
+        try:
+            cam = int(camera)
+        except (TypeError, ValueError):
+            cam = 0
+        try:
+            if action == "status":
+                lines = await self.camera_status()
+            elif action == "snapshot":
+                if cam not in CAMERA_PORTS:
+                    lines = ["!! KILN_CAMERA_SNAPSHOT: CAMERA=1 or 2"]
+                else:
+                    lines = await self.snapshot(
+                        cam, str(light).strip() in ("1", "true"))
+            elif action in ("start", "stop", "restart"):
+                lines = await self.camera_service(action)
+            elif action == "auto":
+                lines = await self.set_auto(snap, None if light in (None, "")
+                                            else light)
+            else:
+                lines = ["!! kiln_macro_pack_camera: unknown action %s"
+                         % (action,)]
+        except Exception as e:
+            logging.exception("kiln_macro_pack: camera %s", action)
+            lines = ["!! KILN_CAMERA: %s" % (e,)]
+        self._say(lines)
+
+    async def _auto_snap(self, moment: str) -> None:
+        """An automatic snapshot of camera 1 (a failure is a log line)"""
+        try:
+            lines = await self.snapshot(1, self.auto["light"],
+                                        "%s-%s" % (self.job_name, moment))
+            if lines and lines[0].startswith("!!"):
+                logging.info("kiln_macro_pack: auto snapshot: %s", lines[0])
+            else:
+                self._say(lines)
+        except Exception:
+            logging.exception("kiln_macro_pack: auto snapshot")
+
+    async def _on_job_state(self, event: Any, prev: Dict[str, Any],
+                            new: Dict[str, Any]) -> None:
+        ev = str(getattr(event, "name", event)).lower()
+        if ev == "started":
+            self.layer_done = False
+            name = os.path.basename(str(new.get("filename") or ""))
+            self.job_name = os.path.splitext(name)[0]
+        elif ev in ("complete", "cancelled", "error") and \
+                self.auto["snap"] in ("end", "both"):
+            await self._auto_snap({"complete": "done"}.get(ev, ev))
+
+    async def _on_layer(self, layer: Any, total: Any) -> None:
+        if self.layer_done or self.auto["snap"] not in ("first_layer",
+                                                         "both"):
+            return
+        try:
+            if int(layer) < 2:
+                return
+        except (TypeError, ValueError):
+            return
+        self.layer_done = True
+        await self._auto_snap("layer1")
+
 
 
 def load_component(config: Any) -> MacroPack:

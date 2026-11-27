@@ -385,6 +385,51 @@
           "example": "zmod-compat: pause when the next layer starts"
         }
       ]
+    },
+    {
+      "id": "camera",
+      "name": "Camera",
+      "fluidd_category": null,
+      "mainsail_color": "primary",
+      "wiki": "Camera",
+      "macros": [
+        {
+          "macro": "KILN_CAMERA_SNAPSHOT",
+          "label": "Snapshot",
+          "idle_only": false,
+          "example": "KILN_CAMERA_SNAPSHOT LIGHT=1"
+        },
+        {
+          "macro": "KILN_CAMERA_STATUS",
+          "label": "Camera status",
+          "idle_only": false,
+          "example": "KILN_CAMERA_STATUS"
+        },
+        {
+          "macro": "KILN_CAMERA_AUTO",
+          "label": "Auto snapshots",
+          "idle_only": false,
+          "example": "KILN_CAMERA_AUTO SNAP=both LIGHT=1"
+        },
+        {
+          "macro": "KILN_CAMERA_RESTART",
+          "label": "Restart cameras",
+          "idle_only": true,
+          "example": "KILN_CAMERA_RESTART"
+        },
+        {
+          "macro": "KILN_CAMERA_ON",
+          "label": "Cameras on",
+          "idle_only": true,
+          "example": "KILN_CAMERA_ON"
+        },
+        {
+          "macro": "KILN_CAMERA_OFF",
+          "label": "Cameras off",
+          "idle_only": true,
+          "example": "KILN_CAMERA_OFF"
+        }
+      ]
     }
   ]
 }

@@ -5,9 +5,12 @@ printers: one-click macros for Fluidd and Mainsail, grouped in their macro
 panels. Light and light auto, preheat for a material or an IFS slot, cool
 down, purge, park, the IFS jobs (load, eject, pre-feed, slot material,
 auto-refill, tool map), PID and input shaper tuning, the bed soak, the
-nozzle size, the nozzle guard and the power-loss resume.
+nozzle size, the nozzle guard and the power-loss resume, and the camera:
+snapshots (by hand, after the first layer, when a print ends, with the
+chamber light if you like), camera status, and cameras on, off or
+restarted.
 
-The pack adds 24 macros, all named `KILN_...`, and groups them with the
+The pack adds 30 macros, all named `KILN_...`, and groups them with the
 useful macros Kiln OS already has. Each macro checks its numbers, keeps the
 nozzle at or below 300 C, refuses to move or heat during a print, and asks
 before anything long or that restarts Klipper.
@@ -15,7 +18,7 @@ before anything long or that restarts Klipper.
 Needs Kiln OS v1.0.1 or newer (plugin API 1.12). It brings a small
 Moonraker component (`moonraker/components/kiln_macro_pack.py`) that adds
 the groups to Fluidd's and Mainsail's settings once, without replacing
-yours.
+yours, and does the camera work.
 
 **Documentation: [the wiki](https://github.com/djvalic/kiln-macro-pack/wiki)**,
 with one page per group.

@@ -16,6 +16,9 @@ import importlib.util
 import json
 import os
 import sys
+import pathlib
+import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -126,8 +129,9 @@ class Fluidd(unittest.TestCase):
                if c["id"].startswith("kiln-macro-pack-")]
         self.assertEqual([c["id"] for c in own],
                          ["kiln-macro-pack-heat", "kiln-macro-pack-motion",
-                          "kiln-macro-pack-maintenance"])
-        self.assertEqual(new["expanded"][-3:], [6, 7, 8])
+                          "kiln-macro-pack-maintenance",
+                          "kiln-macro-pack-camera"])
+        self.assertEqual(new["expanded"][-4:], [6, 7, 8, 9])
         # Pack macros into Kiln's categories, after Kiln's own
         self.assertEqual(got["kiln_light"]["categoryId"], "ad5x-light")
         self.assertEqual(got["kiln_light"]["order"], 4)
@@ -420,6 +424,48 @@ class FakeDB:
         return self.data.get(ns, {}).pop(key)
 
 
+class CameraParts(unittest.TestCase):
+    def test_snap_name(self):
+        t = time.mktime((2026, 11, 27, 9, 5, 7, 0, 0, -1))
+        self.assertEqual(K.snap_name(t, 1), "20261127-090507-cam1.jpg")
+        name = K.snap_name(t, 2, "Benchy v2 (PLA)/x-done")
+        self.assertEqual(name, "20261127-090507-Benchy_v2_PLA_x-done-cam2.jpg")
+        self.assertTrue(K.SNAP_NAME.match(name))
+        self.assertTrue(K.SNAP_NAME.match(K.snap_name(t, 1, "../..//")))
+        self.assertLessEqual(len(K.snap_name(t, 1, "a" * 500)), 90)
+
+    def test_prune_keeps_newest_and_others(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = pathlib.Path(d)
+            names = ["202611%02d-120000-cam1.jpg" % i for i in range(1, 8)]
+            for n in names + ["mine.jpg", "printer.cfg"]:
+                (folder / n).write_bytes(b"x")
+            gone = K.prune_snapshots(folder, keep=3)
+            self.assertEqual(gone, names[:4])
+            self.assertEqual(sorted(p.name for p in folder.iterdir()),
+                             sorted(names[4:] + ["mine.jpg", "printer.cfg"]))
+            self.assertEqual(K.prune_snapshots(folder / "none"), [])
+
+    def test_camera_line(self):
+        st = {"ok": True, "result": {
+            "source": {"resolution": {"width": 1280, "height": 720},
+                       "online": True, "desired_fps": 15,
+                       "captured_fps": 30},
+            "stream": {"clients": 1}}}
+        self.assertEqual(K.camera_line(1, st),
+                         "Camera 1: on, 1280x720, 15 fps set, 30 fps from "
+                         "the camera, 1 watching")
+        self.assertEqual(K.camera_line(2, None), "Camera 2: not running")
+        st["result"]["source"]["online"] = False
+        self.assertIn("no picture", K.camera_line(1, st))
+
+    def test_camera_auto(self):
+        self.assertEqual(K.camera_auto(None), {"snap": "off", "light": False})
+        self.assertEqual(K.camera_auto({"snap": "both", "light": 1}),
+                         {"snap": "both", "light": True})
+        self.assertEqual(K.camera_auto({"snap": "always"})["snap"], "off")
+
+
 class FakeServer:
     def __init__(self, db):
         self.db = db
@@ -431,6 +477,10 @@ class FakeServer:
 
     def register_remote_method(self, name, cb):
         self.remote[name] = cb
+
+    def register_event_handler(self, event, cb):
+        self.handlers = getattr(self, "handlers", {})
+        self.handlers[event] = cb
 
     def send_event(self, event, *args):
         self.events.append((event,) + args)
@@ -503,7 +553,7 @@ class Component(unittest.TestCase):
                       "ACTION=apply", out)
         run(cb(action="apply"))
         out = self.console(srv)
-        self.assertTrue(out[0].startswith("// Fluidd: 3 categories and "), out)
+        self.assertTrue(out[0].startswith("// Fluidd: 4 categories and "), out)
         run(cb(action="status"))
         out = self.console(srv)
         self.assertTrue(any(l.startswith("// Mainsail is in simple mode")

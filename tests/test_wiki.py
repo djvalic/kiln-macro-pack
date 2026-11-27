@@ -25,7 +25,8 @@ G = importlib.util.module_from_spec(spec_)
 spec_.loader.exec_module(G)
 fails = 0
 PAGES = ["Light-and-Sound", "Heat-and-Cool", "Filament-and-IFS",
-         "Move-and-Park", "Calibration", "Maintenance", "During-Print"]
+         "Move-and-Park", "Calibration", "Maintenance", "During-Print",
+         "Camera"]
 
 
 def check(name, cond, detail=""):
