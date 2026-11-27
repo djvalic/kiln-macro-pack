@@ -16,9 +16,14 @@
 # - Mainsail 2.19, namespace mainsail, key macros: {mode, hiddenMacros,
 #   macrogroups: {<id>: {name, color, colorCustom, showInStandby,
 #   showInPause, showInPrinting, macros: [{pos, name, color, showInStandby,
-#   showInPrinting, showInPause}]}}}. One group per pack group, unless you
-#   have a group of that name already. The mode is left as it is: simple
-#   mode lists every macro in one panel, the groups show in expert mode.
+#   showInPrinting, showInPause}]}}}. The same as in Fluidd: a group uses
+#   Kiln OS's own group of that kind when it is there (from v1.0.2 Kiln OS
+#   gives Mainsail the same groups and ids as Fluidd), else a group of the
+#   pack's (kiln-macro-pack-<group>, not made when it would be empty or you
+#   have a group of that name). A macro is added only when no group has it
+#   and it isn't hidden; Kiln OS's Uncategorized group doesn't count (in
+#   Fluidd that is no category), and the macro moves out of it. The mode is left as it is: simple mode lists every
+#   macro in one panel, the groups show in expert mode.
 #
 # Each group and macro is offered once. What the pack wrote is kept in its
 # own namespace (kiln_macro_pack, key installed), so a later start adds only
@@ -43,13 +48,16 @@ import copy
 import json
 import logging
 import pathlib
-import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 NS = "kiln_macro_pack"
 REMOTE = "kiln_macro_pack_ui"
 SPEC = pathlib.Path(__file__).resolve().parents[2] / "ui-groups.json"
 OWN_CATEGORY = "kiln-macro-pack-"
+# Kiln OS's Mainsail group for the macros in no group (Fluidd's
+# Uncategorized, which in Fluidd is no category at all): a macro there
+# counts as not placed, and moves out when the pack places it
+UNCATEGORIZED = "ad5x-other"
 # Fluidd entry fields compared to tell whether you changed an entry (order
 # moves whenever any macro is dragged, so it doesn't count)
 FLUIDD_FIELDS = ("name", "alias", "visible", "disabledWhilePrinting",
@@ -77,7 +85,8 @@ def new_record() -> Dict[str, Any]:
     return {"version": 1,
             "fluidd": {"categories": {}, "group_category": {}, "stored": {},
                        "offered": [], "offered_groups": []},
-            "mainsail": {"groups": {}, "offered": [], "offered_groups": []}}
+            "mainsail": {"groups": {}, "group_key": {}, "placed": {},
+                         "offered": [], "offered_groups": []}}
 
 
 def fix_record(rec: Any) -> Dict[str, Any]:
@@ -237,51 +246,70 @@ def mainsail_macro(m: Dict[str, Any], pos: int) -> Dict[str, Any]:
 
 
 def mainsail_apply(cur: Dict[str, Any], rec: Dict[str, Any],
-                   spec: Dict[str, Any], new_id=lambda: str(uuid.uuid4())
+                   spec: Dict[str, Any]
                    ) -> Tuple[Dict[str, Any], List[str]]:
+    """CUR (Mainsail's macros) with what the pack still has to offer added,
+    the same way as in Fluidd: a group uses Kiln OS's own group of that
+    kind when it is there (S66ad5x-fluidd-defaults gives Mainsail the same
+    ids as Fluidd's categories), else a group of the pack's
+    (kiln-macro-pack-<group>); a macro is added only when no group has it
+    and it isn't hidden. REC is updated in place."""
     cur = copy.deepcopy(cur)
     groups = cur.setdefault("macrogroups", {})
     r = rec["mainsail"]
+    have = {str(x.get("name", "")).lower() for k, g in groups.items()
+            if k != UNCATEGORIZED for x in (g.get("macros") or [])}
+    have |= {str(n).lower() for n in cur.get("hiddenMacros") or []}
     taken = {str(g.get("name", "")).strip().lower() for g in groups.values()}
     made, added, skipped = 0, 0, []
     for g in spec["groups"]:
         gid = g["id"]
         new = [m for m in g["macros"] if m["macro"].lower() not in r["offered"]]
         r["offered"].extend(m["macro"].lower() for m in new)
+        todo = [m for m in new if m["macro"].lower() not in have]
         if gid not in r["offered_groups"]:
             r["offered_groups"].append(gid)
-            if g["name"].strip().lower() in taken:
-                skipped.append(g["name"])
-                continue
-            gkey = new_id()
-            groups[gkey] = mainsail_group(g, new)
-            r["groups"][gkey] = {"gid": gid,
-                                 "written": copy.deepcopy(groups[gkey])}
-            taken.add(g["name"].strip().lower())
-            made += 1
+            reuse = g.get("fluidd_category")
+            if reuse and reuse in groups:
+                key = reuse
+            else:
+                key = OWN_CATEGORY + gid
+                if key not in groups:
+                    if not todo:
+                        continue        # all its macros are placed already
+                    if g["name"].strip().lower() in taken:
+                        skipped.append(g["name"])
+                        continue
+                    groups[key] = mainsail_group(g, [])
+                    r["groups"][key] = {"gid": gid, "written": None}
+                    taken.add(g["name"].strip().lower())
+                    made += 1
+            r["group_key"][gid] = key
+        key = r["group_key"].get(gid)
+        if not key or key not in groups or not todo:
             continue
-        # A newer version's macros: into the pack's group, while it is there
-        gkey = next((k for k, v in r["groups"].items() if v["gid"] == gid),
-                    None)
-        if gkey is None or gkey not in groups or not new:
-            continue
-        grp = groups[gkey]
-        # Still as the pack wrote it: then it stays the pack's (remove
-        # takes it out) with the new macros too
-        untouched = grp == r["groups"][gkey].get("written")
-        have = {str(x.get("name", "")).lower() for x in grp.get("macros", [])}
-        pos = max([x.get("pos", 0) for x in grp.get("macros", [])] + [0])
-        for m in new:
-            if m["macro"].lower() in have:
-                continue
+        grp = groups[key]
+        own = key in r["groups"]
+        # The pack's own group still as it wrote it stays the pack's
+        # (remove takes it out), new macros and all
+        untouched = own and r["groups"][key].get("written") in (None, grp)
+        macros = grp.setdefault("macros", [])
+        pos = max([x.get("pos", 0) for x in macros] + [0])
+        for m in todo:
             pos += 1
-            grp.setdefault("macros", []).append(mainsail_macro(m, pos))
+            entry = mainsail_macro(m, pos)
+            macros.append(entry)
+            have.add(m["macro"].lower())
+            _take_out(groups.get(UNCATEGORIZED), m["macro"].lower())
             added += 1
+            if not own:
+                r["placed"][m["macro"].lower()] = {
+                    "group": key, "written": dict(entry)}
         if untouched:
-            r["groups"][gkey]["written"] = copy.deepcopy(grp)
+            r["groups"][key]["written"] = copy.deepcopy(grp)
     notes = []
     if made or added:
-        notes.append("Mainsail: %d groups and %d more macros added"
+        notes.append("Mainsail: %d groups and %d macros added"
                      % (made, added))
     if skipped:
         notes.append("Mainsail: you have groups named %s already: left as "
@@ -289,11 +317,31 @@ def mainsail_apply(cur: Dict[str, Any], rec: Dict[str, Any],
     return cur, notes
 
 
+def _take_out(grp: Any, name: str) -> None:
+    """NAME out of GRP (a Mainsail group, or None), the rest renumbered"""
+    if not isinstance(grp, dict):
+        return
+    macros = grp.get("macros") or []
+    rest = sorted((x for x in macros
+                   if str(x.get("name", "")).lower() != name),
+                  key=lambda x: x.get("pos", 0))
+    if len(rest) != len(macros):
+        grp["macros"] = [dict(x, pos=i + 1) for i, x in enumerate(rest)]
+
+
+def _same_macro(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    """A Mainsail group entry as the pack wrote it (pos moves when any
+    macro in the group is removed or dragged, so it doesn't count)"""
+    return ({k: v for k, v in a.items() if k != "pos"}
+            == {k: v for k, v in b.items() if k != "pos"})
+
+
 def mainsail_remove(cur: Dict[str, Any], dashboard: Any,
                     rec: Dict[str, Any]
                     ) -> Tuple[Dict[str, Any], Any, List[str]]:
     """CUR and DASHBOARD (Mainsail's dashboard settings, or None) without
-    the pack's groups that are still as it wrote them."""
+    the pack's groups and the macros it put into Kiln OS's groups, where
+    they are still as it wrote them."""
     cur = copy.deepcopy(cur)
     groups = cur.get("macrogroups", {})
     gone, kept = [], 0
@@ -305,6 +353,22 @@ def mainsail_remove(cur: Dict[str, Any], dashboard: Any,
             gone.append(gkey)
         else:
             kept += 1
+    removed, kept_m = 0, 0
+    for name, info in rec["mainsail"]["placed"].items():
+        grp = groups.get(info.get("group"))
+        if not isinstance(grp, dict):
+            continue
+        macros = grp.get("macros") or []
+        hit = [x for x in macros if str(x.get("name", "")).lower() == name]
+        if not hit:
+            continue
+        if not _same_macro(hit[0], info.get("written") or {}):
+            kept_m += 1
+            continue
+        rest = sorted((x for x in macros if x is not hit[0]),
+                      key=lambda x: x.get("pos", 0))
+        grp["macros"] = [dict(x, pos=i + 1) for i, x in enumerate(rest)]
+        removed += 1
     if gone and isinstance(dashboard, dict):
         dashboard = copy.deepcopy(dashboard)
         names = {"macrogroup_" + k for k in gone}
@@ -313,9 +377,11 @@ def mainsail_remove(cur: Dict[str, Any], dashboard: Any,
             if isinstance(panels, list):
                 dashboard[lay] = [p for p in panels if not (
                     isinstance(p, dict) and p.get("name") in names)]
-    notes = ["Mainsail: %d groups removed" % (len(gone),)]
-    if kept:
-        notes.append("Mainsail: kept %d groups you changed" % (kept,))
+    notes = ["Mainsail: %d groups and %d macros removed" % (len(gone),
+                                                          removed)]
+    if kept or kept_m:
+        notes.append("Mainsail: kept what you changed: %d groups, "
+                     "%d macros" % (kept, kept_m))
     return cur, dashboard, notes
 
 
@@ -341,7 +407,8 @@ def status_lines(fl: Any, ms: Any, rec: Dict[str, Any],
                      "keeps them: left alone")
     else:
         there = [k for k in m["groups"] if k in ms.get("macrogroups", {})]
-        lines.append("Mainsail: %d groups of the pack" % (len(there),))
+        lines.append("Mainsail: %d macros placed by the pack, %d groups of "
+                     "its own" % (len(m["placed"]), len(there)))
         if ms.get("mode", "simple") != "expert":
             lines.append("Mainsail is in simple mode: one Macros panel with "
                          "every macro. To see the groups: Settings > Macros, "

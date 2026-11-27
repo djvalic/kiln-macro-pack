@@ -52,8 +52,30 @@ def s66_fluidd():
 
 
 def s66_mainsail():
+    """What Kiln OS up to v1.0.1 wrote: simple mode, no groups"""
     spec = fixture()
     return {"mode": "simple", "macrogroups": {},
+            "hiddenMacros": [n.upper() for n in spec["hidden"]]}
+
+
+def s66_mainsail_groups():
+    """What Kiln OS from v1.0.2 writes: Fluidd's categories as Mainsail
+    groups with the same ids, plus Uncategorized"""
+    spec = fixture()
+    def group(name, items):
+        return {"name": name, "color": "primary", "showInStandby": True,
+                "showInPrinting": True, "showInPause": True,
+                "macros": [{"pos": i + 1, "name": n.upper(), "color": "group",
+                            "showInStandby": True, "showInPrinting": not b,
+                            "showInPause": not b}
+                           for i, (n, _, b) in enumerate(items)]}
+    groups = {c["id"]: group(c["name"], spec["groups"].get(c["id"], []))
+              for c in spec["categories"]}
+    # At a start before the pack: macros in no group, the pack's among them
+    groups["ad5x-other"] = group("Uncategorized", [
+        ("KILN_WEBUI", "", 0), ("HEATER_IDLE_TIMEOUT", "", 0),
+        ("KILN_PARK", "", 0), ("ZCONTROL_ON", "", 0)])
+    return {"mode": "expert", "macrogroups": groups,
             "hiddenMacros": [n.upper() for n in spec["hidden"]]}
 
 
@@ -66,11 +88,6 @@ MAINSAIL_MACRO_KEYS = {"pos", "name", "color", "showInStandby",
 # Fluidd 1.38's entry defaults (Oa) and name: what ja() keeps
 FLUIDD_ENTRY_KEYS = {"name", "alias", "visible", "disabledWhilePrinting",
                      "color", "categoryId", "order"}
-
-
-def ids():
-    n = iter(range(1000))
-    return lambda: "id-%d" % next(n)
 
 
 def by_name(cur):
@@ -218,30 +235,78 @@ class Fluidd(unittest.TestCase):
 class Mainsail(unittest.TestCase):
     def apply(self, cur, rec=None, spec=SPEC):
         rec = rec if rec is not None else K.new_record()
-        new, notes = K.mainsail_apply(cur, rec, spec, new_id=ids())
+        new, notes = K.mainsail_apply(cur, rec, spec)
         return new, rec, notes
 
-    def test_kiln_default_mode_kept(self):
-        cur = s66_mainsail()
-        new, rec, notes = self.apply(cur)
-        self.assertEqual(new["mode"], "simple")
-        self.assertEqual(new["hiddenMacros"], cur["hiddenMacros"])
+    def where(self, cur):
+        """macro -> group key, failing on a macro in two groups"""
+        out = {}
+        for k, g in cur["macrogroups"].items():
+            for m in g["macros"]:
+                self.assertNotIn(m["name"], out, m["name"])
+                out[m["name"]] = k
+        return out
+
+    def test_same_as_fluidd(self):
+        """Each macro in the Mainsail group with the id of its Fluidd
+        category, after both applied to Kiln OS's defaults"""
+        fl, frec = s66_fluidd(), K.new_record()
+        fl, _ = K.fluidd_apply(fl, frec, SPEC)
+        ms, rec, notes = self.apply(s66_mainsail_groups(), frec)
+        fcat = {e["name"].upper(): e["categoryId"] for e in fl["stored"]
+                if e["visible"] and e["categoryId"] != "0"}
+        placed = {m: k for m, k in self.where(ms).items()
+                  if k != "ad5x-other"}
+        self.assertEqual(placed, fcat)
+        self.assertEqual(
+            [m["name"] for m in ms["macrogroups"]["ad5x-other"]["macros"]],
+            ["ZCONTROL_ON"])
+        self.assertEqual(
+            [m["pos"] for m in ms["macrogroups"]["ad5x-other"]["macros"]],
+            [1])
+        self.assertEqual(
+            {k: g["name"] for k, g in ms["macrogroups"].items()
+             if k != "ad5x-other"},
+            {c["id"]: c["name"] for c in fl["categories"]})
+
+    def test_kiln_groups_reused(self):
+        kiln = s66_mainsail_groups()
+        new, rec, notes = self.apply(kiln)
+        self.assertEqual(new["mode"], "expert")
+        self.assertEqual(new["hiddenMacros"], kiln["hiddenMacros"])
         groups = new["macrogroups"]
-        self.assertEqual(len(groups), len(SPEC["groups"]))
+        own = sorted(k for k in groups if k not in kiln["macrogroups"])
+        self.assertTrue(own and all(k.startswith(K.OWN_CATEGORY)
+                                    for k in own), own)
         for g in groups.values():
-            self.assertEqual(set(g), MAINSAIL_GROUP_KEYS)
+            self.assertEqual(set(g) - {"colorCustom"},
+                             MAINSAIL_GROUP_KEYS - {"colorCustom"})
             for m in g["macros"]:
                 self.assertEqual(set(m), MAINSAIL_MACRO_KEYS)
             self.assertEqual([m["pos"] for m in g["macros"]],
                              list(range(1, len(g["macros"]) + 1)))
-        ifs = next(g for g in groups.values() if g["name"] == "IFS")
+        ifs = groups["ad5x-ifs"]
         load = next(m for m in ifs["macros"] if m["name"] == "KILN_IFS_LOAD")
         stop = next(m for m in ifs["macros"] if m["name"] == "KILN_IFS_STOP")
         self.assertFalse(load["showInPrinting"] or load["showInPause"])
         self.assertTrue(stop["showInPrinting"] and stop["showInPause"])
-        self.assertEqual(ifs["color"], "info")
-        self.assertEqual(notes, ["Mainsail: %d groups and 0 more macros "
-                                 "added" % len(SPEC["groups"])])
+        # Kiln's own entries first, unchanged
+        n = len(kiln["macrogroups"]["ad5x-ifs"]["macros"])
+        self.assertEqual(ifs["macros"][:n],
+                         kiln["macrogroups"]["ad5x-ifs"]["macros"])
+        self.where(new)
+
+    def test_older_kiln_own_groups(self):
+        cur = s66_mainsail()
+        new, rec, notes = self.apply(cur)
+        self.assertEqual(new["mode"], "simple")
+        self.assertTrue(all(k.startswith(K.OWN_CATEGORY)
+                            for k in new["macrogroups"]))
+        self.assertEqual(
+            sorted(g["name"] for g in new["macrogroups"].values()),
+            sorted(g["name"] for g in SPEC["groups"]))
+        self.where(new)
+        self.assertNotIn("SET_GCODE_OFFSET", self.where(new))
 
     def test_your_groups_and_mode_kept(self):
         mine = {"name": "ifs", "color": "primary", "colorCustom": "#fff",
@@ -261,37 +326,43 @@ class Mainsail(unittest.TestCase):
                       "they are", notes)
 
     def test_second_start_and_new_version(self):
-        new, rec, _ = self.apply(s66_mainsail())
-        again, rec, notes = self.apply(new, rec)
-        self.assertEqual(again, new)
-        self.assertEqual(notes, [])
-        spec2 = copy.deepcopy(SPEC)
-        spec2["groups"][0]["macros"].append(
-            {"macro": "KILN_NEW", "label": "New", "idle_only": True})
-        v2, rec, notes = self.apply(again, rec, spec2)
-        light = next(g for g in v2["macrogroups"].values()
-                     if g["name"] == "Light & sound")
-        self.assertEqual(light["macros"][-1]["name"], "KILN_NEW")
-        self.assertEqual(light["macros"][-1]["pos"], len(light["macros"]))
-        # Still the pack's: remove takes it out with the new macro
-        out, _, _ = K.mainsail_remove(v2, None, rec)
-        self.assertEqual(out["macrogroups"], {})
+        for kiln in (s66_mainsail(), s66_mainsail_groups()):
+            new, rec, _ = self.apply(kiln)
+            again, rec, notes = self.apply(new, rec)
+            self.assertEqual(again, new)
+            self.assertEqual(notes, [])
+            spec2 = copy.deepcopy(SPEC)
+            spec2["groups"][0]["macros"].append(
+                {"macro": "KILN_NEW", "label": "New", "idle_only": True})
+            v2, rec, notes = self.apply(again, rec, spec2)
+            light = v2["macrogroups"][rec["mainsail"]["group_key"]["light"]]
+            self.assertEqual(light["macros"][-1]["name"], "KILN_NEW")
+            self.assertEqual(light["macros"][-1]["pos"], len(light["macros"]))
+            # Remove takes out all the pack wrote, the new macro too (what
+            # it moved out of Uncategorized goes back there at Kiln OS's
+            # next start)
+            out, _, _ = K.mainsail_remove(v2, None, rec)
+            out["macrogroups"].pop("ad5x-other", None)
+            want = dict(kiln["macrogroups"])
+            want.pop("ad5x-other", None)
+            self.assertEqual(out["macrogroups"], want)
 
     def test_deleted_group_stays_deleted(self):
-        new, rec, _ = self.apply(s66_mainsail())
-        gone = next(k for k, g in new["macrogroups"].items()
-                    if g["name"] == "Move & park")
+        new, rec, _ = self.apply(s66_mainsail_groups())
+        gone = K.OWN_CATEGORY + "motion"
         del new["macrogroups"][gone]
         again, rec, _ = self.apply(new, rec)
-        self.assertNotIn("Move & park",
-                         [g["name"] for g in again["macrogroups"].values()])
+        self.assertNotIn(gone, again["macrogroups"])
 
     def test_remove_keeps_changed_and_dashboard(self):
-        new, rec, _ = self.apply(s66_mainsail())
+        kiln = s66_mainsail_groups()
+        new, rec, _ = self.apply(kiln)
         new["macrogroups"]["mine"] = {"name": "Mine", "macros": []}
-        heat = next(k for k, g in new["macrogroups"].items()
-                    if g["name"] == "Heat & cool")
+        heat = K.OWN_CATEGORY + "heat"
         new["macrogroups"][heat]["color"] = "success"            # changed
+        light = new["macrogroups"]["ad5x-light"]["macros"]
+        moved = next(m for m in light if m["name"] == "KILN_SOUND")
+        moved["color"] = "error"                                 # changed
         some = next(k for k in rec["mainsail"]["groups"] if k != heat)
         dash = {"desktopLayout1": [{"name": "macrogroup_" + some,
                                     "visible": True},
@@ -302,13 +373,21 @@ class Mainsail(unittest.TestCase):
                                   "visible": True}],
                 "other": 1}
         out, ndash, notes = K.mainsail_remove(new, dash, rec)
-        self.assertEqual(sorted(out["macrogroups"]), sorted(["mine", heat]))
+        self.assertEqual(sorted(out["macrogroups"]),
+                         sorted(list(kiln["macrogroups"]) + ["mine", heat]))
+        left = out["macrogroups"]["ad5x-light"]["macros"]
+        self.assertEqual([m["name"] for m in left],
+                         [m["name"] for m in
+                          kiln["macrogroups"]["ad5x-light"]["macros"]]
+                         + ["KILN_SOUND"])
+        self.assertEqual([m["pos"] for m in left],
+                         list(range(1, len(left) + 1)))
         self.assertEqual(ndash["desktopLayout1"],
                          dash["desktopLayout1"][1:])
         self.assertEqual(ndash["mobileLayout"], dash["mobileLayout"])
         self.assertEqual(ndash["other"], 1)
-        self.assertIn("Mainsail: kept 1 groups you changed", notes)
-        self.assertEqual(out["mode"], "simple")
+        self.assertIn("Mainsail: kept what you changed: 1 groups, 1 macros",
+                      notes)
 
     def test_shape(self):
         self.assertTrue(K.mainsail_shape_ok(s66_mainsail()))
