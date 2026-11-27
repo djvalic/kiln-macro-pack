@@ -106,9 +106,10 @@ def load_spec(path: pathlib.Path = SPEC) -> Dict[str, Any]:
 def new_record() -> Dict[str, Any]:
     return {"version": 1,
             "fluidd": {"categories": {}, "group_category": {}, "stored": {},
-                       "offered": [], "offered_groups": []},
+                       "offered": [], "offered_groups": [], "colored": False},
             "mainsail": {"groups": {}, "group_key": {}, "placed": {},
-                         "offered": [], "offered_groups": []}}
+                         "offered": [], "offered_groups": [],
+                         "colored": False}}
 
 
 def fix_record(rec: Any) -> Dict[str, Any]:
@@ -184,16 +185,34 @@ def fluidd_apply(cur: Dict[str, Any], rec: Dict[str, Any],
             entry = {"name": key, "alias": m.get("label", ""),
                      "visible": True,
                      "disabledWhilePrinting": bool(m.get("idle_only")),
-                     "color": "", "categoryId": cid, "order": order}
+                     "color": g.get("color", ""), "categoryId": cid,
+                     "order": order}
             order += 1
             stored.append(entry)
             names.add(key)
             r["stored"][key] = {k: entry[k] for k in FLUIDD_FIELDS}
             added += 1
+    # Pack 1.2 colours, once, on the entries an older pack wrote that are
+    # still as it wrote them (colourless)
+    recolored = 0
+    if not r["colored"]:
+        color_of = {m["macro"].lower(): g.get("color", "")
+                    for g in spec["groups"] for m in g["macros"]}
+        for e in stored:
+            key = e.get("name", "").lower()
+            mine = r["stored"].get(key)
+            if (mine is not None and not e.get("color") and color_of.get(key)
+                    and all(e.get(k) == mine[k] for k in FLUIDD_FIELDS)):
+                e["color"] = color_of[key]
+                mine["color"] = e["color"]
+                recolored += 1
+        r["colored"] = True
     notes = []
     if added_cats or added:
         notes.append("Fluidd: %d categories and %d macros added"
                      % (added_cats, added))
+    if recolored:
+        notes.append("Fluidd: %d buttons coloured" % (recolored,))
     return cur, notes
 
 
@@ -254,8 +273,9 @@ def mainsail_shape_ok(cur: Any) -> bool:
 
 def mainsail_group(g: Dict[str, Any], macros: List[Dict[str, Any]]
                    ) -> Dict[str, Any]:
-    return {"name": g["name"], "color": g.get("mainsail_color", "primary"),
-            "colorCustom": "#fff", "showInStandby": True,
+    look = ({"color": "custom", "colorCustom": g["color"]} if g.get("color")
+            else {"color": "primary", "colorCustom": "#fff"})
+    return {"name": g["name"], **look, "showInStandby": True,
             "showInPause": True, "showInPrinting": True,
             "macros": [mainsail_macro(m, i + 1) for i, m in enumerate(macros)]}
 
@@ -329,10 +349,26 @@ def mainsail_apply(cur: Dict[str, Any], rec: Dict[str, Any],
                     "group": key, "written": dict(entry)}
         if untouched:
             r["groups"][key]["written"] = copy.deepcopy(grp)
+    # Pack 1.2 colours, once, on the pack's own groups an older pack wrote
+    # that are still as it wrote them
+    recolored = 0
+    if not r["colored"]:
+        color_of = {g["id"]: g.get("color", "") for g in spec["groups"]}
+        for key, info in r["groups"].items():
+            grp = groups.get(key)
+            color = color_of.get(info.get("gid"))
+            if (grp is not None and color and grp.get("color") != "custom"
+                    and grp == info.get("written")):
+                grp["color"], grp["colorCustom"] = "custom", color
+                info["written"] = copy.deepcopy(grp)
+                recolored += 1
+        r["colored"] = True
     notes = []
     if made or added:
         notes.append("Mainsail: %d groups and %d macros added"
                      % (made, added))
+    if recolored:
+        notes.append("Mainsail: %d groups coloured" % (recolored,))
     if skipped:
         notes.append("Mainsail: you have groups named %s already: left as "
                      "they are" % (", ".join(skipped),))

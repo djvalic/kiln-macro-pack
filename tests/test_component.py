@@ -424,6 +424,58 @@ class FakeDB:
         return self.data.get(ns, {}).pop(key)
 
 
+class Colours(unittest.TestCase):
+    def test_new_install_coloured(self):
+        fl, rec = s66_fluidd(), K.new_record()
+        fl, _ = K.fluidd_apply(fl, rec, SPEC)
+        e = {x["name"]: x for x in fl["stored"]}
+        self.assertEqual(e["kiln_preheat"]["color"], "#F57C00")
+        self.assertEqual(e["kiln_camera_snapshot"]["color"], "#3949AB")
+        self.assertEqual(e["kiln_light"]["color"], "#FFA000")
+        ms, _ = K.mainsail_apply(s66_mainsail_groups(), rec, SPEC)
+        heat = ms["macrogroups"][K.OWN_CATEGORY + "heat"]
+        self.assertEqual((heat["color"], heat["colorCustom"]),
+                         ("custom", "#F57C00"))
+        self.assertTrue(rec["fluidd"]["colored"] and rec["mainsail"]["colored"])
+
+    def colourless(self):
+        """What pack 1.1 wrote: no colours, record without 'colored'"""
+        spec = copy.deepcopy(SPEC)
+        for g in spec["groups"]:
+            g.pop("color")
+        rec = K.new_record()
+        fl, _ = K.fluidd_apply(s66_fluidd(), rec, spec)
+        ms, _ = K.mainsail_apply(s66_mainsail_groups(), rec, spec)
+        for ui in ("fluidd", "mainsail"):
+            del rec[ui]["colored"]
+        return fl, ms, K.fix_record(json.loads(json.dumps(rec)))
+
+    def test_update_colours_once_keeps_yours(self):
+        fl, ms, rec = self.colourless()
+        mine = next(x for x in fl["stored"] if x["name"] == "kiln_park")
+        mine["color"] = "#123456"                       # you chose one
+        heat = ms["macrogroups"][K.OWN_CATEGORY + "heat"]
+        heat["name"] = "Heat"                           # you changed it
+        fl2, notes = K.fluidd_apply(fl, rec, SPEC)
+        e = {x["name"]: x for x in fl2["stored"]}
+        self.assertEqual(e["kiln_preheat"]["color"], "#F57C00")
+        self.assertEqual(e["kiln_park"]["color"], "#123456")
+        self.assertTrue(any("coloured" in n for n in notes), notes)
+        ms2, notes = K.mainsail_apply(ms, rec, SPEC)
+        self.assertEqual(ms2["macrogroups"][K.OWN_CATEGORY + "heat"]["color"],
+                         heat["color"])
+        cam = ms2["macrogroups"][K.OWN_CATEGORY + "camera"]
+        self.assertEqual(cam["colorCustom"], "#3949AB")
+        # Remove still recognises the recoloured entries as the pack's
+        out, _ = K.fluidd_remove(copy.deepcopy(fl2), rec)
+        self.assertNotIn("kiln_preheat", {x["name"] for x in out["stored"]})
+        # Once only: a colour you take off later stays off
+        e["kiln_preheat"]["color"] = ""
+        fl3, _ = K.fluidd_apply(fl2, rec, SPEC)
+        self.assertEqual({x["name"]: x for x in fl3["stored"]}
+                         ["kiln_preheat"]["color"], "")
+
+
 class CameraParts(unittest.TestCase):
     def test_snap_name(self):
         t = time.mktime((2026, 11, 27, 9, 5, 7, 0, 0, -1))

@@ -1,12 +1,11 @@
 {
-  "_comment": "The pack's groups in Fluidd (namespace fluidd, key macros) and Mainsail (namespace mainsail, key macros): moonraker/components/kiln_macro_pack.py. fluidd_category: Kiln OS's own Fluidd category to use when it is there (S66ad5x-fluidd-defaults), else the pack makes its own. idle_only: off while printing in the panels (the macro refuses too). example: a KILN_ macro's example; for the other macros what they are (tools/gen_wiki.py).",
+  "_comment": "The pack's groups in Fluidd (namespace fluidd, key macros) and Mainsail (namespace mainsail, key macros): moonraker/components/kiln_macro_pack.py. color: the group's colour, the same in both (Fluidd: each button; Mainsail: the group). fluidd_category: Kiln OS's own Fluidd category to use when it is there (S66ad5x-fluidd-defaults), else the pack makes its own. idle_only: off while printing in the panels (the macro refuses too). example: a KILN_ macro's example; for the other macros what they are (tools/gen_wiki.py).",
   "version": 1,
   "groups": [
     {
       "id": "light",
       "name": "Light & sound",
       "fluidd_category": "ad5x-light",
-      "mainsail_color": "warning",
       "wiki": "Light-and-Sound",
       "macros": [
         {
@@ -45,13 +44,13 @@
           "idle_only": false,
           "example": "zmod-compat: LED S=0-100"
         }
-      ]
+      ],
+      "color": "#FFA000"
     },
     {
       "id": "heat",
       "name": "Heat & cool",
       "fluidd_category": null,
-      "mainsail_color": "error",
       "wiki": "Heat-and-Cool",
       "macros": [
         {
@@ -84,13 +83,13 @@
           "idle_only": false,
           "example": "Kiln OS: minutes before idle heaters go off, MINUTES= (at least 5)"
         }
-      ]
+      ],
+      "color": "#F57C00"
     },
     {
       "id": "filament",
       "name": "Filament",
       "fluidd_category": "ad5x-filament",
-      "mainsail_color": "success",
       "wiki": "Filament-and-IFS",
       "macros": [
         {
@@ -123,13 +122,13 @@
           "idle_only": false,
           "example": "zmod-compat: pause at the purge box for a filament change"
         }
-      ]
+      ],
+      "color": "#43A047"
     },
     {
       "id": "ifs",
       "name": "IFS",
       "fluidd_category": "ad5x-ifs",
-      "mainsail_color": "info",
       "wiki": "Filament-and-IFS",
       "macros": [
         {
@@ -210,13 +209,13 @@
           "idle_only": false,
           "example": "Kiln OS: slots, filament, loaded slot"
         }
-      ]
+      ],
+      "color": "#00897B"
     },
     {
       "id": "motion",
       "name": "Move & park",
       "fluidd_category": null,
-      "mainsail_color": "primary",
       "wiki": "Move-and-Park",
       "macros": [
         {
@@ -225,13 +224,13 @@
           "idle_only": true,
           "example": "KILN_PARK WHERE=back"
         }
-      ]
+      ],
+      "color": "#546E7A"
     },
     {
       "id": "calibration",
       "name": "Calibration",
       "fluidd_category": "ad5x-calibration",
-      "mainsail_color": "secondary",
       "wiki": "Calibration",
       "macros": [
         {
@@ -288,13 +287,13 @@
           "idle_only": true,
           "example": "Kiln OS: save the flush from IFS_PURGE_TEST, DOT="
         }
-      ]
+      ],
+      "color": "#8E24AA"
     },
     {
       "id": "maintenance",
       "name": "Maintenance",
       "fluidd_category": null,
-      "mainsail_color": "secondary",
       "wiki": "Maintenance",
       "macros": [
         {
@@ -345,13 +344,13 @@
           "idle_only": false,
           "example": "KILN_MACRO_PACK_UI ACTION=remove"
         }
-      ]
+      ],
+      "color": "#757575"
     },
     {
       "id": "print",
       "name": "During print",
       "fluidd_category": "ad5x-print",
-      "mainsail_color": "primary",
       "wiki": "During-Print",
       "macros": [
         {
@@ -384,13 +383,13 @@
           "idle_only": false,
           "example": "zmod-compat: pause when the next layer starts"
         }
-      ]
+      ],
+      "color": "#1E88E5"
     },
     {
       "id": "camera",
       "name": "Camera",
       "fluidd_category": null,
-      "mainsail_color": "primary",
       "wiki": "Camera",
       "macros": [
         {
@@ -429,7 +428,8 @@
           "idle_only": true,
           "example": "KILN_CAMERA_OFF"
         }
-      ]
+      ],
+      "color": "#3949AB"
     }
   ]
 }
