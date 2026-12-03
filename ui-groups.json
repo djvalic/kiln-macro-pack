@@ -259,6 +259,7 @@
         },
         {
           "macro": "KILN_Z_MODE",
+          "plugin_api": "1.14",
           "label": "Z before print",
           "idle_only": false,
           "example": "Kiln OS 1.2: Z check before each print, MODE=mesh|auto|stock"

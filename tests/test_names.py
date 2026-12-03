@@ -36,6 +36,21 @@ def kiln_dir():
     return None
 
 
+def kiln_api(kiln):
+    """the checkout's PLUGIN_API_VERSION, or None"""
+    try:
+        with open(os.path.join(kiln, "klipper/extras/ad5x_plugins.py")) as f:
+            m = re.search(r'^PLUGIN_API_VERSION\s*=\s*["\']([0-9.]+)',
+                          f.read(), re.M)
+    except OSError:
+        return None
+    return m.group(1) if m else None
+
+
+def vtuple(v):
+    return tuple(int(x) for x in v.split("."))
+
+
 SECTION = re.compile(r'^\[(gcode_macro|delayed_gcode)\s+([A-Za-z0-9_]+)\]',
                      re.M)
 COMMAND = re.compile(r'register_command\(\s*[\'"]([A-Za-z0-9_]+)[\'"]', re.S)
@@ -121,7 +136,17 @@ def main():
     check("ui-groups.json: no macro twice",
           len(grouped) == len(set(grouped)),
           sorted({m for m in grouped if grouped.count(m) > 1}))
-    for name in grouped:
+    # An entry with "plugin_api" is a Kiln OS macro that came with that
+    # plugin API version; on an older Kiln OS it doesn't exist, and Fluidd
+    # and Mainsail don't show a grouped macro the printer doesn't have.
+    api = kiln_api(kiln)
+    for m in (m for g in spec["groups"] for m in g["macros"]):
+        name, since = m["macro"], m.get("plugin_api")
+        if since and api and vtuple(api) < vtuple(since):
+            check("ui-groups.json %s: not in Kiln OS plugin API %s (comes "
+                  "with %s)" % (name, api, since),
+                  name not in mine and name not in k_macros)
+            continue
         check("ui-groups.json %s: exists" % (name,),
               name in mine or name in k_macros)
     public = {n for n in mine if not n.startswith("_")}
