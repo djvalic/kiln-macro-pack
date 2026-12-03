@@ -258,6 +258,12 @@
           "example": "Kiln OS: full bed mesh at 60/140 C, then save"
         },
         {
+          "macro": "KILN_Z_MODE",
+          "label": "Z before print",
+          "idle_only": false,
+          "example": "Kiln OS 1.2: Z check before each print, MODE=mesh|auto|stock"
+        },
+        {
           "macro": "BED_LEVEL_SCREWS_TUNE",
           "label": "Bed screws",
           "idle_only": true,
