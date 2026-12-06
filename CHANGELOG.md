@@ -1,5 +1,15 @@
 # Changelog
 
+## kiln-macro-pack 1.3.2 (Kiln OS plugin)
+
+- `KILN_PURGE`: the nozzle goes back into the purge box after the wipe and stays there, hot, so what
+  oozes falls into the box instead of onto the back of the bed (reported by a user). Kiln's wipe
+  ends in front of the box; the move back is along Y only. `KILN_PARK` leaves the box first, as
+  before.
+- `KILN_IFS_FIND_SLOT SLOT=n` now also unloads the slot, as its button says ("then unload it").
+  Before, with `SLOT=` it only recorded which slot was in the toolhead and left the filament in.
+  With a strand left in the tube above the toolhead sensor it pulls that back, as before.
+
 ## kiln-macro-pack 1.3.1 (Kiln OS plugin)
 
 - `KILN_PLUGINS`: long text is cut at the last word that fits, followed by `...`, instead of in the

@@ -502,12 +502,37 @@ class Ifs(unittest.TestCase):
             "IFS_AUTO_REFILL"), [{"MATCH": "similar"}])
         self.assertEqual(render("KILN_IFS_TOOL_MAP", {"MODE": "loaded"}).find(
             "IFS_MAP_MODE"), [{"MODE": "loaded"}])
-        self.assertEqual(render("KILN_IFS_FIND_SLOT", {"SLOT": "2"}).find(
-            "IFS_FIND_HEAD_SLOT"), [{"HOME": "1", "SLOT": "2"}])
+        run = render("KILN_IFS_FIND_SLOT", {"SLOT": "2"})
+        self.assertEqual(run.names(), ["IFS_FIND_HEAD_SLOT", "IFS_UNLOAD"])
+        self.assertEqual(run.find("IFS_FIND_HEAD_SLOT"),
+                         [{"HOME": "1", "SLOT": "2"}])
+        self.assertEqual(run.find("IFS_UNLOAD"), [{"SLOT": "2", "HOME": "1"}])
+        self.assertEqual(render("KILN_IFS_FIND_SLOT").find(
+            "IFS_FIND_HEAD_SLOT"), [{"HOME": "1"}])
+        self.assertEqual(render("KILN_IFS_FIND_SLOT").names(),
+                         ["IFS_FIND_HEAD_SLOT"])
         with self.assertRaises(ActionError):
             render("KILN_IFS_TOOL_MAP", {"MODE": "auto"})
         with self.assertRaises(ActionError):
             render("KILN_IFS_REFILL", {"MATCH": "close"})
+
+    def test_find_slot_named_unloads(self):
+        # SLOT=: recorded, then unloaded, as the button says; with a strand
+        # in the tube above the toolhead sensor, IFS_FIND_HEAD_SLOT SLOT=
+        # pulls it back itself and IFS_UNLOAD would be refused
+        blocked = printer_with(**{"ifs|tube_blocked": True})
+        run = render("KILN_IFS_FIND_SLOT", {"SLOT": "3"}, blocked)
+        self.assertEqual(run.names(), ["IFS_FIND_HEAD_SLOT"])
+        self.assertEqual(run.find("IFS_FIND_HEAD_SLOT"),
+                         [{"HOME": "1", "SLOT": "3"}])
+        clear = printer_with(**{"ifs|tube_blocked": False})
+        self.assertEqual(render("KILN_IFS_FIND_SLOT", {"SLOT": "3"},
+                                clear).find("IFS_UNLOAD"),
+                         [{"SLOT": "3", "HOME": "1"}])
+        for bad in ("0", "5", "x", "", "2.0", "[initial_tool]"):
+            with self.subTest(slot=bad):
+                with self.assertRaises(ActionError):
+                    render("KILN_IFS_FIND_SLOT", {"SLOT": bad})
 
     def test_slot_material(self):
         run = render("KILN_IFS_SLOT", {"SLOT": "1", "TYPE": "pla",
@@ -573,6 +598,23 @@ class Motion(unittest.TestCase):
         self.assertEqual(run.find("M109"), [{"S": "245.0"}])  # loaded slot 2
         self.assertIn({"E": "50.0", "F": "300"}, run.find("G1"))
         self.assertIn("_PURGE_WIPE", names)
+        # Back into the box after the wipe (it ends in front of it): a pure
+        # Y move, the fan already off; the nozzle stays hot over the box
+        i = names.index("_PURGE_WIPE")
+        self.assertEqual(names[i:i + 4], ["_PURGE_WIPE", "M106", "G1", "M400"])
+        self.assertEqual(run.cmds[i + 2], ("G1", {"Y": "229.0", "F": "3000"}))
+        self.assertEqual(names[-1], "RESPOND")
+        moved = printer_with(**{"gcode_macro _PURGE_BOX_POS|dy": -4.5})
+        run = render("KILN_PURGE", {}, moved)
+        self.assertEqual(run.find("G1")[-1], {"Y": "224.5", "F": "3000"})
+        # The next move out (KILN_PARK) leaves along Y first
+        inbox = printer_with(**{"toolhead|position|y": 224.5,
+                                "toolhead|position|z": 5.,
+                                "gcode_macro _PURGE_BOX_POS|dy": -4.5})
+        self.assertEqual(render("_KILN_MACRO_PACK_LIFT",
+                                {"Z": "100", "OUT": "1"}, inbox).find("G1"),
+                         [{"Z": "100.0", "F": "600"},
+                          {"Y": "215.5", "F": "3000"}])
         noifs = printer_with(**{"ifs": DELETE, "ifs_materials": DELETE})
         self.assertEqual(render("KILN_PURGE", {}, noifs).find("M109"),
                          [{"S": "220.0"}])
