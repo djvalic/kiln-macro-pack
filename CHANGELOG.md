@@ -1,5 +1,15 @@
 # Changelog
 
+## kiln-macro-pack 1.2.4 (Kiln OS plugin)
+
+- `KILN_REBOOT` and `KILN_SHUTDOWN` restart or switch off the printer from Fluidd's and Mainsail's
+  macro panels or the console, so you needn't go to the touch screen (asked for on Discord). They are
+  in the Maintenance group as **Restart printer** and **Switch printer off**. Both refuse while a print
+  is running or paused, and ask first (`CONFIRM=1` from the console skips the dialog). They call
+  Moonraker's `reboot_machine` and `shutdown_machine`, the same path as Fluidd's power menu, so Kiln
+  OS's own checks still apply: if it refuses (start-up not finished, the recovery OS being written),
+  nothing happens and the reason is in `moonraker.log`.
+
 ## kiln-macro-pack 1.2.3 (Kiln OS plugin)
 
 - The **Z before print** entry (`KILN_Z_MODE`) says it comes with Kiln OS plugin API 1.14

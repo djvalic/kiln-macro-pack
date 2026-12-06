@@ -85,6 +85,10 @@ class Refusals(unittest.TestCase):
         ("KILN_CAMERA_ON", {}),
         ("KILN_CAMERA_OFF", {}),
         ("KILN_CAMERA_RESTART", {}),
+        ("KILN_REBOOT", {}),
+        ("KILN_REBOOT", {"CONFIRM": "1"}),
+        ("KILN_SHUTDOWN", {}),
+        ("KILN_SHUTDOWN", {"CONFIRM": "1"}),
     ]
 
     def test_refused_in_a_print(self):
@@ -289,6 +293,54 @@ class Confirm(unittest.TestCase):
         run = render("KILN_NOZZLE_SIZE")
         self.assertEqual(run.names(), ["RESPOND"])
         self.assertIn("0.4", run.find("RESPOND")[0]["MSG"])
+
+
+class Power(unittest.TestCase):
+    # KILN_REBOOT / KILN_SHUTDOWN: Moonraker's machine remote methods, only
+    # with CONFIRM=1, never in a print
+    CASES = (("KILN_REBOOT", "reboot_machine"),
+             ("KILN_SHUTDOWN", "shutdown_machine"))
+
+    def test_asks_first(self):
+        for name, method in self.CASES:
+            for params in ({}, {"CONFIRM": "0"}, {"CONFIRM": "yes"},
+                           {"CONFIRM": ""}):
+                with self.subTest(name=name, params=params):
+                    ask = render(name, params)
+                    self.assertEqual(ask.names(), ["_KILN_MACRO_PACK_ASK"])
+                    self.assertEqual(ask.remote, [])
+                    q = ask.find("_KILN_MACRO_PACK_ASK")[0]
+                    self.assertEqual(kmp.parse(q["RUN"]),
+                                     (name, {"CONFIRM": "1"}))
+                    # The dialog's lines are ones Klipper reads
+                    render("_KILN_MACRO_PACK_ASK", q)
+
+    def test_confirmed_calls_moonraker(self):
+        for name, method in self.CASES:
+            with self.subTest(name=name):
+                run = render(name, {"CONFIRM": "1"})
+                self.assertEqual(run.remote, [(method, {})])
+                self.assertEqual(run.names(), ["_KILN_MACRO_PACK_ASK_END",
+                                               "RESPOND"])
+
+    def test_never_in_a_print(self):
+        # Refused before Moonraker is called: the render stops at the
+        # refusal, so no remote call has been made by then
+        from jinja2.sandbox import SandboxedEnvironment
+        for name, method in self.CASES:
+            gcode = kmp.CONFIG.get("gcode_macro " + name, "gcode")
+            for s in BUSY:
+                with self.subTest(name=name, state=s):
+                    remote = []
+                    ctx = {"params": {"CONFIRM": "1"}, "printer": state(s),
+                           "action_raise_error": kmp.raise_error,
+                           "action_call_remote_method":
+                               lambda m, **kw: remote.append(m) or ""}
+                    env = SandboxedEnvironment("{%", "%}", "{", "}")
+                    with self.assertRaises(ActionError) as cm:
+                        env.from_string(gcode).render(ctx)
+                    self.assertIn(name, str(cm.exception))
+                    self.assertEqual(remote, [])
 
 
 class Preheat(unittest.TestCase):

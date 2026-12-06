@@ -346,6 +346,18 @@
           "example": "Kiln OS: 512 MiB printers, ENABLE=0|1"
         },
         {
+          "macro": "KILN_REBOOT",
+          "label": "Restart printer",
+          "idle_only": true,
+          "example": "KILN_REBOOT"
+        },
+        {
+          "macro": "KILN_SHUTDOWN",
+          "label": "Switch printer off",
+          "idle_only": true,
+          "example": "KILN_SHUTDOWN"
+        },
+        {
           "macro": "KILN_MACRO_PACK_UI",
           "label": "Macro pack groups",
           "idle_only": false,
