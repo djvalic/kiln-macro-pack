@@ -1,5 +1,18 @@
 # Changelog
 
+## kiln-macro-pack 1.3.1 (Kiln OS plugin)
+
+- `KILN_PLUGINS`: long text is cut at the last word that fits, followed by `...`, instead of in the
+  middle of a word with no sign that something is missing ("...needs a USB NFC rea" now reads
+  "...needs a USB NFC..."). Text that fits is unchanged.
+- `KILN_PLUGINS`: buttons fit Fluidd's dialog. The Install page's buttons say only **Install**
+  (the line above already names the plugin). A main-page button is at most 36 characters. It always
+  shows the version and on or off, then as many marks as fit, in this order: missing, update, needs
+  newer OS (shortened from "needs newer Kiln OS"), root, community. The plugin's page and the
+  button's colour still show all of them. If the title is still too long, its part in brackets is
+  dropped first, then it is cut at a word with `...`: "Kiln Fire (slice from your phone) 0.6.1 -
+  on, root" is now "Kiln Fire 0.6.1 - on, root".
+
 ## kiln-macro-pack 1.3.0 (Kiln OS plugin)
 
 - `KILN_PLUGINS`: a plugins menu in a Fluidd or Mainsail dialog, like zMod's, instead of reading

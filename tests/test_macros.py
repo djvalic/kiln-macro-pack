@@ -730,11 +730,12 @@ class Plugins(unittest.TestCase):
         self.check_lines(d)
         self.assertEqual(d.title, "Plugins")
         self.assertEqual(d.buttons, [
-            ("future 2.0 - off, needs newer Kiln OS, community",
-             "KILN_PLUGINS PLUGIN=future", "error"),
+            # Marks in order while the label fits 36 characters: needs
+            # newer OS doesn't, so community (after it) is left out too
+            ("future 2.0 - off", "KILN_PLUGINS PLUGIN=future", "error"),
             ("Notifications 1.4.2 - on, update",
              "KILN_PLUGINS PLUGIN=notify", "warning"),
-            ("Power relay 0.2.0 - off, root, community",
+            ("Power relay 0.2.0 - off, root",
              "KILN_PLUGINS PLUGIN=power-relay", "secondary"),
             ("zmod-compat 1.4.0 - on", "KILN_PLUGINS PLUGIN=zmod-compat",
              "primary"),
@@ -787,15 +788,99 @@ class Plugins(unittest.TestCase):
         d = page({"PAGE": "install"})
         self.check_lines(d)
         # Not installed, runs on this Kiln OS; a community one says so
+        # The buttons say only Install: the text line above names it
         self.assertEqual(d.buttons, [
-            ("Install Timelapse", "KILN_PLUGINS ACTION=install "
-             "PLUGIN=timelapse", "primary"),
-            ("Install Kiln Fire", "KILN_PLUGINS ACTION=install "
-             "PLUGIN=webslicer", "info")])
+            ("Install", "KILN_PLUGINS ACTION=install PLUGIN=timelapse",
+             "primary"),
+            ("Install", "KILN_PLUGINS ACTION=install PLUGIN=webslicer",
+             "info")])
         self.assertIn("Timelapse: Videos / from the camera", d.texts)
         self.assertIn("Kiln Fire (community, by A 'B'): A slicer", d.texts)
         self.assertIn("1 more need a newer Kiln OS.", d.texts)
         self.assertEqual(d.labels(True), ["Back", "Close"])
+
+    LONG_DESC = ("Scan a spool's NFC/RFID tag, pick the IFS slot, and its "
+                 "material, colour and Spoolman spool are set (needs a USB "
+                 "NFC reader such as the ACR122U)")
+    LONG_TITLE = "NFC filament tags (LaneTag for Klipper)"
+
+    def long_printer(self):
+        p = plugins_printer()
+        st = p["ad5x_plugins"]
+        st["catalog"]["ff_nfc"] = dict(st["catalog"]["timelapse"],
+                                       title=self.LONG_TITLE,
+                                       description=self.LONG_DESC)
+        st["catalog"]["webslicer"]["title"] = \
+            "Kiln Fire (slice from your phone)"
+        st["available"]["webslicer"] = dict(
+            st["available"]["power-relay"], version="0.6.1",
+            community=False)
+        st["catalog"]["webslicer"]["installed"] = True
+        st["enabled"].append("webslicer")
+        st["catalog"]["pushraker"] = dict(
+            st["catalog"]["timelapse"], title="pushraker notifications")
+        st["available"]["pushraker"] = dict(
+            st["available"]["notify"], version="1.10.12")
+        st["catalog"]["huge"] = dict(st["catalog"]["timelapse"],
+                                     title="Supercalifragilisticexpialidocious")
+        st["available"]["huge"] = dict(st["available"]["zmod-compat"])
+        return p
+
+    def test_long_text_cut_at_a_word(self):
+        d = page({"PAGE": "install"}, self.long_printer())
+        line = [t for t in d.texts if t.startswith(self.LONG_TITLE)][0]
+        desc = line.split(": ", 1)[1]
+        # 120 characters at most, cut at a space, three dots added
+        self.assertEqual(desc, "Scan a spool's NFC/RFID tag, pick the IFS "
+                         "slot, and its material, colour and Spoolman "
+                         "spool are set (needs a USB NFC...")
+        self.assertLessEqual(len(desc), 120)
+        self.assertTrue(self.LONG_DESC.startswith(desc[:-3]))
+        self.assertEqual(self.LONG_DESC[len(desc) - 3], " ")
+        # Text that fits stays as it is, without dots
+        self.assertIn("Timelapse: Videos / from the camera", d.texts)
+        # Exactly the room: kept whole
+        p = plugins_printer()
+        p["ad5x_plugins"]["available"]["notify"]["description"] = "x" * 199 \
+            + "y"
+        self.assertEqual(page({"PLUGIN": "notify"}, p).texts[0],
+                         "x" * 199 + "y")
+        # One word longer than the room: cut inside it, with the dots
+        p["ad5x_plugins"]["available"]["notify"]["description"] = "x" * 250
+        self.assertEqual(page({"PLUGIN": "notify"}, p).texts[0],
+                         "x" * 197 + "...")
+        # Never a cut that leaves | " ; or a line break behind
+        p["ad5x_plugins"]["available"]["notify"]["description"] = \
+            ("word " * 39) + 'a|b "c"; d\ne'
+        t = page({"PLUGIN": "notify"}, p).texts[0]
+        self.assertTrue(t.endswith("..."), t)
+        self.assertLessEqual(len(t), 200)
+
+    def test_long_title_buttons(self):
+        p = self.long_printer()
+        d = page({}, p)
+        self.check_lines(d)
+        labels = {b[1].split("=")[1]: b[0] for b in d.buttons}
+        for name, label in labels.items():
+            self.assertLessEqual(len(label), 36, label)
+        # The bracketed part goes first; version and marks stay
+        self.assertEqual(labels["webslicer"], "Kiln Fire 0.6.1 - on, root")
+        # Then the title is cut at a word
+        self.assertEqual(labels["pushraker"],
+                         "pushraker... 1.10.12 - off, update")
+        # One long word: cut inside it, with the dots
+        self.assertEqual(labels["huge"],
+                         "Supercalifragilistice... 1.4.0 - off")
+        # Short titles untouched
+        self.assertEqual(labels["notify"], "Notifications 1.4.2 - on, update")
+        # The Install page: the title whole in the text line, Install only
+        d = page({"PAGE": "install"}, p)
+        self.assertTrue(any(t.startswith(self.LONG_TITLE + ": ")
+                            for t in d.texts), d.texts)
+        self.assertEqual(set(d.labels()), {"Install"})
+        # The plugin's own page keeps up to 40 characters in its title
+        self.assertEqual(page({"PLUGIN": "webslicer"}, p).title,
+                         "Kiln Fire (slice from your phone)")
 
     def follow(self, start, printer=None):
         """Press the warning/error footer button until a page sends Kiln's
