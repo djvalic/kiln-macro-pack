@@ -6,11 +6,12 @@ panels. Light and light auto, preheat for a material or an IFS slot, cool
 down, purge, park, the IFS jobs (load, eject, pre-feed, slot material,
 auto-refill, tool map), PID and input shaper tuning, the bed soak, the
 nozzle size, the nozzle guard and the power-loss resume, restarting or
-switching off the printer, and the camera: snapshots (by hand, after the
-first layer, when a print ends, with the chamber light if you like), camera
-status, and cameras on, off or restarted.
+switching off the printer, a plugins menu (installed plugins, updates,
+install more, switch on or off, remove), and the camera: snapshots (by
+hand, after the first layer, when a print ends, with the chamber light if
+you like), camera status, and cameras on, off or restarted.
 
-The pack adds 32 macros, all named `KILN_...`, and groups them with the
+The pack adds 33 macros, all named `KILN_...`, and groups them with the
 useful macros Kiln OS already has. Each macro checks its numbers, keeps the
 nozzle at or below 300 C, refuses to move or heat during a print, and asks
 before anything long or that restarts Klipper or the printer.

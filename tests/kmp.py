@@ -22,12 +22,14 @@ class ActionError(Exception):
 
 
 def read_cfg(path=CFG):
-    """Klipper's configfile: RawConfigParser, '#' and ';' comments, also
-    after whitespace inside a value"""
+    """Klipper's configfile: every line cut at its first '#' (anywhere,
+    also inside a macro's Jinja string), then RawConfigParser with ';'
+    and '#' comments after whitespace inside a value"""
     cfg = configparser.RawConfigParser(
         strict=False, inline_comment_prefixes=(";", "#"))
     with open(path) as f:
-        cfg.read_string(f.read(), path)
+        text = "\n".join(l.split("#", 1)[0] for l in f.read().split("\n"))
+    cfg.read_string(text, path)
     return cfg
 
 

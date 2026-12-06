@@ -606,5 +606,381 @@ class Other(unittest.TestCase):
             render("KILN_BED_SOAK", {"ENABLE": "2"})
 
 
+def plugins_status(old=False):
+    """printer.ad5x_plugins as Kiln OS 1.2 (plugin API 1.17) reports it, or
+    OLD: as 1.0.1 (1.12) does, without catalog_info, update and commit"""
+    def inst(source="user", desc="", version="1.0", author="djvalic",
+             requires_os="1.3", compatible=True, root=False,
+             community=False, update=False):
+        return {"source": source, "description": desc, "version": version,
+                "author": author, "url": "", "requires_os": requires_os,
+                "compatible": compatible, "owns_ifs": False, "root": root,
+                "root_installed": False, "pinned": source == "user",
+                "update": update, "commit": "a" * 40 if source == "user"
+                else "", "community": community}
+
+    def entry(title, desc, community=False, author="", requires_os="1.3",
+              compatible=True, installed=False):
+        return {"title": title, "description": desc, "url": "https://x",
+                "requires_os": requires_os, "author": author,
+                "commit": "b" * 40, "community": community,
+                "compatible": compatible, "installed": installed}
+
+    st = {
+        "api_version": "1.17",
+        "enabled": ["notify", "zmod-compat", "gone"],
+        "available": {
+            "notify": inst(desc='Alerts | Telegram; "fast" #1 *new*\\\nnext',
+                           version="1.4.2", update=True),
+            "power-relay": inst(desc="A relay", version="0.2.0",
+                                author="someone", root=True,
+                                community=True, requires_os="1.16"),
+            "future": inst(desc="Too new", version="2.0", compatible=False,
+                           requires_os="1.99", community=True),
+            "zmod-compat": inst(source="shipped", desc="zMod's macros",
+                                version="1.4.0", requires_os=""),
+        },
+        "catalog": {
+            "notify": entry("Notifications", "x", installed=True),
+            "power-relay": entry("Power relay", "x", community=True,
+                                 author="someone", installed=True),
+            "timelapse": entry("Timelapse", "Videos | from the camera"),
+            "webslicer": entry("Kiln Fire", "A slicer", community=True,
+                               author='A "B"'),
+            "edge": entry("Edge", "x", requires_os="1.99",
+                          compatible=False),
+        },
+        "catalog_info": {"source": "image", "os_line": "1.2", "serial": 1,
+                         "url": ""},
+        "job": {"name": "", "action": "", "state": "idle", "message": ""},
+        "warnings": [], "ifs_owner": "", "host": "kiln-host",
+        "host_reason": ""}
+    if old:
+        st["api_version"] = "1.12"
+        del st["catalog_info"]
+        for i in st["available"].values():
+            del i["update"], i["commit"]
+    return st
+
+
+def plugins_printer(state_="standby", old=False):
+    return printer_with(**{"print_stats|state": state_,
+                           "ad5x_plugins": plugins_status(old)})
+
+
+class Dialog:
+    """A rendered KILN_PLUGINS page: what Fluidd and Mainsail draw"""
+    def __init__(self, run):
+        self.run = run
+        self.msgs = [a["MSG"] for c, a in run.cmds
+                     if c == "RESPOND" and a.get("TYPE") == "command"]
+        self.title = None
+        self.texts, self.buttons, self.footer = [], [], []
+        for m in self.msgs:
+            kind, _, rest = m.partition(" ")
+            if kind == "action:prompt_begin":
+                self.title = rest
+            elif kind == "action:prompt_text":
+                self.texts.append(rest)
+            elif kind in ("action:prompt_button",
+                          "action:prompt_footer_button"):
+                parts = rest.split("|")
+                assert len(parts) == 3, "button %r" % (m,)
+                (self.buttons if kind == "action:prompt_button"
+                 else self.footer).append(tuple(parts))
+
+    def all_buttons(self):
+        return self.buttons + self.footer
+
+    def button(self, label):
+        found = [b for b in self.all_buttons() if b[0] == label]
+        assert len(found) == 1, (label, self.all_buttons())
+        return found[0]
+
+    def labels(self, footer=False):
+        return [b[0] for b in (self.footer if footer else self.buttons)]
+
+
+def page(params=None, printer=None):
+    return Dialog(render("KILN_PLUGINS", params or {},
+                         printer or plugins_printer()))
+
+
+def press(button, printer=None):
+    """The button's command as Fluidd sends it, rendered"""
+    cmd, params = kmp.parse(button[1])
+    if cmd == "_KILN_MACRO_PACK_ASK_END":
+        return render(cmd, params, printer or plugins_printer())
+    assert cmd == "KILN_PLUGINS", button
+    return render(cmd, params, printer or plugins_printer())
+
+
+class Plugins(unittest.TestCase):
+    def check_lines(self, d):
+        # A dialog of its own, closed before it starts and shown at the end
+        self.assertEqual(d.msgs[0], "action:prompt_end")
+        self.assertTrue(d.msgs[1].startswith("action:prompt_begin "))
+        self.assertEqual(d.msgs[-1], "action:prompt_show")
+        for m in d.msgs:
+            for bad in '"\\\n\r#;*':
+                self.assertNotIn(bad, m)
+
+    def test_main_page(self):
+        d = page()
+        self.check_lines(d)
+        self.assertEqual(d.title, "Plugins")
+        self.assertEqual(d.buttons, [
+            ("future 2.0 - off, needs newer Kiln OS, community",
+             "KILN_PLUGINS PLUGIN=future", "error"),
+            ("Notifications 1.4.2 - on, update",
+             "KILN_PLUGINS PLUGIN=notify", "warning"),
+            ("Power relay 0.2.0 - off, root, community",
+             "KILN_PLUGINS PLUGIN=power-relay", "secondary"),
+            ("zmod-compat 1.4.0 - on", "KILN_PLUGINS PLUGIN=zmod-compat",
+             "primary"),
+            ("gone - on, missing", "KILN_PLUGINS PLUGIN=gone", "error")])
+        self.assertEqual(d.footer, [
+            ("Install more", "KILN_PLUGINS PAGE=install", "primary"),
+            ("Check for updates", "KILN_PLUGINS ACTION=catalog", "info"),
+            ("Close", "_KILN_MACRO_PACK_ASK_END", "secondary")])
+        self.assertIn("5 installed, 3 on, 1 with an update", d.texts[0])
+        self.assertEqual(page({"PAGE": "main"}).msgs, d.msgs)
+
+    def test_busy_job_shown(self):
+        p = plugins_printer()
+        p["ad5x_plugins"]["job"] = {"name": "x", "action": "install",
+                                    "state": "running",
+                                    "message": "install x | cloning"}
+        self.assertIn("Busy: install x / cloning", page({}, p).texts)
+
+    def test_plugin_pages(self):
+        d = page({"PLUGIN": "notify"})
+        self.check_lines(d)
+        self.assertEqual(d.title, "Notifications")
+        # The description's | " ; # * \ and line break can't break a line
+        self.assertEqual(d.texts[0], "Alerts / Telegram, 'fast' 1 new/ next")
+        self.assertIn("An update is available.", d.texts)
+        self.assertEqual(d.labels(), ["Update", "Disable", "Remove"])
+        self.assertEqual(d.labels(True), ["Back", "Close"])
+        self.assertEqual(d.button("Back")[1], "KILN_PLUGINS")
+        # Comes with Kiln OS: only switched off, no update, no remove
+        d = page({"PLUGIN": "zmod-compat"})
+        self.assertEqual(d.labels(), ["Disable"])
+        self.assertIn("Comes with Kiln OS.", d.texts[1])
+        # Needs a newer Kiln OS: no Enable
+        d = page({"PLUGIN": "future"})
+        self.assertEqual(d.labels(), ["Remove"])
+        self.assertTrue(any("Needs plugin API 1.99, this Kiln OS has 1.17"
+                            in t for t in d.texts), d.texts)
+        # Root scripts and community
+        d = page({"PLUGIN": "power-relay"})
+        self.assertEqual(d.labels(), ["Enable (needs root)", "Remove"])
+        self.assertIn("Community plugin by someone", d.texts[1])
+        self.assertTrue(any("as root" in t for t in d.texts))
+        # On but its folder gone: Disable takes it out
+        d = page({"PLUGIN": "gone"})
+        self.assertEqual(d.labels(), ["Disable"])
+        with self.assertRaises(ActionError):
+            page({"PLUGIN": "nope"})
+
+    def test_install_page(self):
+        d = page({"PAGE": "install"})
+        self.check_lines(d)
+        # Not installed, runs on this Kiln OS; a community one says so
+        self.assertEqual(d.buttons, [
+            ("Install Timelapse", "KILN_PLUGINS ACTION=install "
+             "PLUGIN=timelapse", "primary"),
+            ("Install Kiln Fire", "KILN_PLUGINS ACTION=install "
+             "PLUGIN=webslicer", "info")])
+        self.assertIn("Timelapse: Videos / from the camera", d.texts)
+        self.assertIn("Kiln Fire (community, by A 'B'): A slicer", d.texts)
+        self.assertIn("1 more need a newer Kiln OS.", d.texts)
+        self.assertEqual(d.labels(True), ["Back", "Close"])
+
+    def follow(self, start, printer=None):
+        """Press the warning/error footer button until a page sends Kiln's
+        command: the pages seen and the last run"""
+        seen, run = [], render("KILN_PLUGINS", start,
+                               printer or plugins_printer())
+        while run.names().count("RESPOND") > 1:
+            d = Dialog(run)
+            self.check_lines(d)
+            seen.append(d)
+            go = [b for b in d.footer if b[2] in ("warning", "error")]
+            self.assertEqual(len(go), 1, d.footer)
+            back = d.button("Back")
+            self.assertIn(kmp.parse(back[1])[0], ("KILN_PLUGINS",))
+            run = press(go[0], printer)
+        return seen, run
+
+    def test_buttons_ask_then_run(self):
+        cases = [
+            ({"ACTION": "install", "PLUGIN": "timelapse"},
+             ("INSTALL_PLUGIN", {"NAME": "timelapse", "ENABLE": "1"})),
+            ({"ACTION": "update", "PLUGIN": "notify"},
+             ("UPDATE_PLUGIN", {"NAME": "notify"})),
+            ({"ACTION": "disable", "PLUGIN": "notify"},
+             ("DISABLE_PLUGIN", {"NAME": "notify"})),
+            ({"ACTION": "remove", "PLUGIN": "future"},
+             ("REMOVE_PLUGIN", {"NAME": "future"})),
+            ({"ACTION": "disable", "PLUGIN": "gone"},
+             ("DISABLE_PLUGIN", {"NAME": "gone"})),
+        ]
+        p = plugins_printer()
+        p["ad5x_plugins"]["available"]["future"]["compatible"] = True
+        cases.append(({"ACTION": "enable", "PLUGIN": "future"},
+                      ("ENABLE_PLUGIN", {"NAME": "future"})))
+        for start, want in cases:
+            with self.subTest(start=start):
+                seen, run = self.follow(start, p)
+                self.assertEqual(len(seen), 1)     # one question
+                self.assertEqual(run.names(), ["RESPOND", want[0]])
+                self.assertEqual(run.cmds[0][1]["MSG"], "action:prompt_end")
+                self.assertEqual(run.cmds[1], want)
+
+    def test_page_buttons_lead_to_actions(self):
+        # Every button on every page is a command the menu takes
+        for start in ({}, {"PAGE": "install"}, {"PLUGIN": "notify"},
+                      {"PLUGIN": "power-relay"}, {"PLUGIN": "future"},
+                      {"PLUGIN": "zmod-compat"}, {"PLUGIN": "gone"}):
+            for b in page(start).all_buttons():
+                with self.subTest(start=start, button=b[0]):
+                    run = press(b)
+                    self.assertTrue(run.lines)
+
+    def test_root_asks_twice(self):
+        seen, run = self.follow({"ACTION": "enable",
+                                 "PLUGIN": "power-relay"})
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0].title, "Enable Power relay?")
+        self.assertEqual(seen[1].title, "Power relay runs scripts as root")
+        self.assertTrue(any("its author" in t for t in seen[1].texts))
+        last = seen[1].button("Enable (needs root)")
+        self.assertEqual(kmp.parse(last[1]), ("KILN_PLUGINS", {
+            "ACTION": "enable", "PLUGIN": "power-relay", "CONFIRM": "1",
+            "ROOT": "1"}))
+        self.assertEqual(run.cmds[1], ("ENABLE_PLUGIN", {
+            "NAME": "power-relay", "ROOT": "1"}))
+        # CONFIRM=1 alone stops at the root question; ROOT=1 alone asks
+        run = render("KILN_PLUGINS", {"ACTION": "enable",
+                                      "PLUGIN": "power-relay",
+                                      "CONFIRM": "1"}, plugins_printer())
+        self.assertNotIn("ENABLE_PLUGIN", run.names())
+        run = render("KILN_PLUGINS", {"ACTION": "enable",
+                                      "PLUGIN": "power-relay", "ROOT": "1"},
+                     plugins_printer())
+        self.assertNotIn("ENABLE_PLUGIN", run.names())
+        # Without root scripts ROOT=1 is never sent
+        p = plugins_printer()
+        p["ad5x_plugins"]["available"]["future"]["compatible"] = True
+        run = render("KILN_PLUGINS", {"ACTION": "enable", "PLUGIN": "future",
+                                      "CONFIRM": "1", "ROOT": "1"}, p)
+        self.assertEqual(run.cmds[1], ("ENABLE_PLUGIN", {"NAME": "future"}))
+
+    def test_install_never_accepts_root(self):
+        seen, run = self.follow({"ACTION": "install",
+                                 "PLUGIN": "webslicer"})
+        self.assertNotIn("ROOT", run.cmds[1][1])
+        self.assertTrue(any("community plugin by A 'B'" in t
+                            for t in seen[0].texts), seen[0].texts)
+        self.assertTrue(any("stays off" in t for t in seen[0].texts))
+
+    def test_refused_in_a_print(self):
+        for s in BUSY:
+            p = plugins_printer(s)
+            for action, name in (("install", "timelapse"),
+                                 ("update", "notify"),
+                                 ("enable", "power-relay"),
+                                 ("disable", "notify"),
+                                 ("remove", "notify")):
+                for extra in ({}, {"CONFIRM": "1"},
+                              {"CONFIRM": "1", "ROOT": "1"}):
+                    with self.subTest(state=s, action=action, extra=extra):
+                        with self.assertRaises(ActionError) as cm:
+                            render("KILN_PLUGINS", dict(
+                                extra, ACTION=action, PLUGIN=name), p)
+                        self.assertIn("not during a print", str(cm.exception))
+            # Viewing works; no button that changes anything
+            for start in ({}, {"PAGE": "install"}, {"PLUGIN": "notify"},
+                          {"PLUGIN": "power-relay"}):
+                with self.subTest(state=s, start=start):
+                    d = page(start, p)
+                    self.check_lines(d)
+                    for b in d.all_buttons():
+                        self.assertNotRegex(
+                            b[1], r"ACTION=(install|update|enable|disable"
+                            r"|remove)")
+            self.assertTrue(any("print is running" in t
+                                for t in page({"PLUGIN": "notify"}, p).texts))
+            # The plugin list check doesn't restart anything
+            run = render("KILN_PLUGINS", {"ACTION": "catalog"}, p)
+            self.assertIn("UPDATE_PLUGIN_CATALOG", run.names())
+
+    def test_catalog_check(self):
+        run = render("KILN_PLUGINS", {"ACTION": "catalog"}, plugins_printer())
+        self.assertEqual(run.names(), ["RESPOND", "UPDATE_PLUGIN_CATALOG",
+                                       "RESPOND"])
+        self.assertEqual(run.cmds[0][1]["MSG"], "action:prompt_end")
+
+    def test_older_kiln_os(self):
+        # Plugin API 1.12: no update field (not the dict's update method
+        # taken for it), no Check for updates, a hint instead
+        p = plugins_printer(old=True)
+        d = page({}, p)
+        self.check_lines(d)
+        self.assertEqual(d.labels(True), ["Install more", "Close"])
+        for b in d.buttons:
+            self.assertNotIn("update", b[0])
+        self.assertNotIn("with an update", d.texts[0])
+        d = page({"PLUGIN": "notify"}, p)
+        self.assertEqual(d.labels(), ["Disable", "Remove"])
+        self.assertTrue(any("UPDATE_PLUGIN NAME=notify" in t
+                            for t in d.texts), d.texts)
+        self.assertEqual(page({"PLUGIN": "gone"}, p).labels(), ["Disable"])
+        with self.assertRaises(ActionError) as cm:
+            render("KILN_PLUGINS", {"ACTION": "catalog"}, p)
+        self.assertIn("plugin API 1.17", str(cm.exception))
+        # The rest works as on 1.17
+        seen, run = self.follow({"ACTION": "enable", "PLUGIN": "power-relay"},
+                                p)
+        self.assertEqual(run.cmds[1], ("ENABLE_PLUGIN", {
+            "NAME": "power-relay", "ROOT": "1"}))
+        self.assertEqual(len(page({"PAGE": "install"}, p).buttons), 2)
+
+    def test_bad_requests(self):
+        p = plugins_printer()
+        for params in ({"ACTION": "wipe"}, {"PAGE": "all"},
+                       {"ACTION": "update"},
+                       {"ACTION": "install", "PLUGIN": "nope"},
+                       {"ACTION": "install", "PLUGIN": "notify"},
+                       {"ACTION": "install", "PLUGIN": "edge"},
+                       {"ACTION": "remove", "PLUGIN": "zmod-compat"},
+                       {"ACTION": "update", "PLUGIN": "zmod-compat"},
+                       {"ACTION": "enable", "PLUGIN": "future"},
+                       {"ACTION": "enable", "PLUGIN": "notify"},
+                       {"ACTION": "disable", "PLUGIN": "power-relay"},
+                       {"ACTION": "remove", "PLUGIN": "gone"},
+                       {"ACTION": "remove", "PLUGIN": "notify x=1"}):
+            for extra in ({}, {"CONFIRM": "1"}):
+                with self.subTest(params=params, extra=extra):
+                    with self.assertRaises(ActionError) as cm:
+                        render("KILN_PLUGINS", dict(params, **extra), p)
+                    self.assertIn("KILN_PLUGINS", str(cm.exception))
+        with self.assertRaises(ActionError):
+            render("KILN_PLUGINS", {}, printer_with(**{
+                "print_stats|state": "standby"}))
+
+    def test_macro_pack_warns_about_its_groups(self):
+        p = plugins_printer()
+        p["ad5x_plugins"]["available"]["macro-pack"] = dict(
+            p["ad5x_plugins"]["available"]["notify"], description="Macros")
+        p["ad5x_plugins"]["enabled"].append("macro-pack")
+        for action in ("disable", "remove"):
+            d = Dialog(render("KILN_PLUGINS", {"ACTION": action,
+                                               "PLUGIN": "macro-pack"}, p))
+            self.assertTrue(any("KILN_MACRO_PACK_UI ACTION=remove" in t
+                                for t in d.texts), d.texts)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

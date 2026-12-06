@@ -130,8 +130,9 @@ class Fluidd(unittest.TestCase):
         self.assertEqual([c["id"] for c in own],
                          ["kiln-macro-pack-heat", "kiln-macro-pack-motion",
                           "kiln-macro-pack-maintenance",
+                          "kiln-macro-pack-plugins",
                           "kiln-macro-pack-camera"])
-        self.assertEqual(new["expanded"][-4:], [6, 7, 8, 9])
+        self.assertEqual(new["expanded"][-5:], [6, 7, 8, 9, 10])
         # Pack macros into Kiln's categories, after Kiln's own
         self.assertEqual(got["kiln_light"]["categoryId"], "ad5x-light")
         self.assertEqual(got["kiln_light"]["order"], 4)
@@ -605,7 +606,7 @@ class Component(unittest.TestCase):
                       "ACTION=apply", out)
         run(cb(action="apply"))
         out = self.console(srv)
-        self.assertTrue(out[0].startswith("// Fluidd: 4 categories and "), out)
+        self.assertTrue(out[0].startswith("// Fluidd: 5 categories and "), out)
         run(cb(action="status"))
         out = self.console(srv)
         self.assertTrue(any(l.startswith("// Mainsail is in simple mode")

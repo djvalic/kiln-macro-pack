@@ -367,6 +367,21 @@
       "color": "#757575"
     },
     {
+      "id": "plugins",
+      "name": "Plugins",
+      "fluidd_category": null,
+      "wiki": "Plugins",
+      "macros": [
+        {
+          "macro": "KILN_PLUGINS",
+          "label": "Plugins",
+          "idle_only": false,
+          "example": "KILN_PLUGINS PAGE=install"
+        }
+      ],
+      "color": "#6D4C41"
+    },
+    {
       "id": "print",
       "name": "During print",
       "fluidd_category": "ad5x-print",

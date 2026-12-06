@@ -1,5 +1,24 @@
 # Changelog
 
+## kiln-macro-pack 1.3.0 (Kiln OS plugin)
+
+- `KILN_PLUGINS`: a plugins menu in a Fluidd or Mainsail dialog, like zMod's, instead of reading
+  `LIST_PLUGINS` in the console (asked for on Discord). The main page has a button per installed
+  plugin with its version, on or off, and markers for an update, a newer Kiln OS needed, root scripts
+  and community plugins, plus **Install more**, **Check for updates** (`UPDATE_PLUGIN_CATALOG`) and
+  **Close**. A plugin's page shows its description and **Update** (only when there is one),
+  **Enable** or **Disable**, **Remove** (plugins installed from the list) and **Back**. **Install
+  more** lists the plugin list's plugins that aren't installed and run on this Kiln OS, community
+  ones marked with their author. Every change asks first, closes the dialog and runs Kiln OS's own
+  command; the answer comes in the console. Changes are refused during a print; viewing works any
+  time. The plugin list doesn't say which plugins have root scripts, so an install never accepts
+  them (Kiln OS installs such a plugin and leaves it off); its **Enable (needs root)** asks a second
+  time and only then sends `ENABLE_PLUGIN ROOT=1`. Text from plugins and the plugin list is cleaned
+  for the dialog (`|`, quotes, `;`, `*`, `#`, backslashes, line breaks) and cut short. It is in a new
+  **Plugins** group. Update markers and **Check for updates** need Kiln OS 1.2 (plugin API 1.17); on
+  an older Kiln OS the menu works without them, so the pack still needs only plugin API 1.12.
+- The tests read `plugin.cfg` as Klipper does, cutting each line at its first `#`.
+
 ## kiln-macro-pack 1.2.4 (Kiln OS plugin)
 
 - `KILN_REBOOT` and `KILN_SHUTDOWN` restart or switch off the printer from Fluidd's and Mainsail's
