@@ -464,6 +464,36 @@
         }
       ],
       "color": "#3949AB"
+    },
+    {
+      "id": "test",
+      "name": "Test features",
+      "fluidd_category": null,
+      "wiki": "Test-Features",
+      "macros": [
+        {
+          "macro": "KILN_HOST",
+          "plugin_api": "1.21",
+          "label": "Klipper host",
+          "idle_only": false,
+          "example": "Kiln OS 1.3: which Klipper host runs (Python klippy or kiln-host) and why"
+        },
+        {
+          "macro": "KILN_HOST_ON",
+          "plugin_api": "1.13",
+          "label": "kiln-host on (test)",
+          "idle_only": true,
+          "example": "Kiln OS 1.2: switch the Rust Klipper host on, Klipper restarts"
+        },
+        {
+          "macro": "KILN_HOST_OFF",
+          "plugin_api": "1.13",
+          "label": "kiln-host off",
+          "idle_only": true,
+          "example": "Kiln OS 1.2: back to Python klippy, Klipper restarts"
+        }
+      ],
+      "color": "#D81B60"
     }
   ]
 }

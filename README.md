@@ -9,7 +9,9 @@ nozzle size, the nozzle guard and the power-loss resume, restarting or
 switching off the printer, a plugins menu (installed plugins, updates,
 install more, switch on or off, remove), and the camera: snapshots (by
 hand, after the first layer, when a print ends, with the chamber light if
-you like), camera status, and cameras on, off or restarted.
+you like), camera status, and cameras on, off or restarted. A Test
+features group lists Kiln OS's own kiln-host switch (`KILN_HOST`,
+`KILN_HOST_ON`, `KILN_HOST_OFF`).
 
 The pack adds 33 macros, all named `KILN_...`, and groups them with the
 useful macros Kiln OS already has. Each macro checks its numbers, keeps the

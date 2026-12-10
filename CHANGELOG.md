@@ -1,5 +1,16 @@
 # Changelog
 
+## kiln-macro-pack 1.4.0 (Kiln OS plugin)
+
+- A new **Test features** group in Fluidd and Mainsail with Kiln OS's kiln-host macros: `KILN_HOST`
+  (**Klipper host**: which host runs, Python klippy or kiln-host, and why), `KILN_HOST_ON`
+  (**kiln-host on (test)**) and `KILN_HOST_OFF` (**kiln-host off**). The macros are Kiln OS's;
+  the pack only groups them. `KILN_HOST_ON` and `KILN_HOST_OFF` are off while printing in the
+  panels (Kiln OS refuses them then too). `KILN_HOST_ON` and `KILN_HOST_OFF` came with Kiln OS
+  v1.2.0 (plugin API 1.13), `KILN_HOST` with v1.3.0-rc2 (marked plugin API 1.21); on an older
+  Kiln OS Fluidd and Mainsail leave out the ones it doesn't have. Printers that already have the
+  pack get the group once after the update, as with earlier new groups.
+
 ## kiln-macro-pack 1.3.2 (Kiln OS plugin)
 
 - `KILN_PURGE`: the nozzle goes back into the purge box after the wipe and stays there, hot, so what

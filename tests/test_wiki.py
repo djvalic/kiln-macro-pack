@@ -27,7 +27,7 @@ fails = 0
 PAGES = ["Light-and-Sound", "Heat-and-Cool", "Filament-and-IFS",
          "Move-and-Park", "Calibration", "Maintenance", "Plugins",
          "During-Print",
-         "Camera"]
+         "Camera", "Test-Features"]
 
 
 def check(name, cond, detail=""):
