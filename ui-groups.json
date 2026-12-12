@@ -1,5 +1,5 @@
 {
-  "_comment": "The pack's groups in Fluidd (namespace fluidd, key macros) and Mainsail (namespace mainsail, key macros): moonraker/components/kiln_macro_pack.py. color: the group's colour, the same in both (Fluidd: each button; Mainsail: the group). fluidd_category: Kiln OS's own Fluidd category to use when it is there (S66ad5x-fluidd-defaults), else the pack makes its own. idle_only: off while printing in the panels (the macro refuses too). example: a KILN_ macro's example; for the other macros what they are (tools/gen_wiki.py).",
+  "_comment": "The pack's groups in Fluidd (namespace fluidd, key macros) and Mainsail (namespace mainsail, key macros): moonraker/components/kiln_macro_pack.py. color: the group's colour, the same in both (Fluidd: each button; Mainsail: the group). fluidd_category: Kiln OS's own Fluidd category to use when it is there (S66ad5x-fluidd-defaults), else the pack makes its own. idle_only: off while printing in the panels (the macro refuses too). example: a KILN_ macro's example; for the other macros what they are (tools/gen_wiki.py). needs: what the macro needs from the printer, kiln_os feature names (docs/api.md: ifs, soak, setup_wizard, plugins, webui) or device feature names (docs/devices.md: light.chamber, camera); the Moonraker part offers a macro only where they hold (GET /machine/kiln_os/info), every macro without that info. Use only names every AD5X image the pack runs on reports (tests/test_golden.py checks).",
   "version": 1,
   "groups": [
     {
@@ -12,36 +12,54 @@
           "macro": "KILN_LIGHT",
           "label": "Light on/off",
           "idle_only": false,
+          "needs": [
+            "light.chamber"
+          ],
           "example": "KILN_LIGHT S=40"
         },
         {
           "macro": "KILN_LIGHT_AUTO",
           "label": "Light auto",
           "idle_only": false,
+          "needs": [
+            "light.chamber"
+          ],
           "example": "KILN_LIGHT_AUTO ENABLE=1 MINUTES=10"
         },
         {
           "macro": "KILN_SOUND",
           "label": "Speaker",
           "idle_only": false,
+          "needs": [
+            "sound.buzzer"
+          ],
           "example": "KILN_SOUND VOLUME=60 TEST=1"
         },
         {
           "macro": "LED_ON",
           "label": "Light on",
           "idle_only": false,
+          "needs": [
+            "light.chamber"
+          ],
           "example": "zmod-compat: chamber light on"
         },
         {
           "macro": "LED_OFF",
           "label": "Light off",
           "idle_only": false,
+          "needs": [
+            "light.chamber"
+          ],
           "example": "zmod-compat: chamber light off"
         },
         {
           "macro": "LED",
           "label": "Light level",
           "idle_only": false,
+          "needs": [
+            "light.chamber"
+          ],
           "example": "zmod-compat: LED S=0-100"
         }
       ],
@@ -69,12 +87,18 @@
           "macro": "KILN_BED_SOAK",
           "label": "Bed soak on/off",
           "idle_only": false,
+          "needs": [
+            "soak"
+          ],
           "example": "KILN_BED_SOAK ENABLE=1"
         },
         {
           "macro": "KILN_BED_SOAK_CALIBRATE",
           "label": "Calibrate bed soak",
           "idle_only": true,
+          "needs": [
+            "soak"
+          ],
           "example": "KILN_BED_SOAK_CALIBRATE BED=70"
         },
         {
@@ -96,6 +120,9 @@
           "macro": "KILN_PURGE",
           "label": "Purge",
           "idle_only": true,
+          "needs": [
+            "purge.location"
+          ],
           "example": "KILN_PURGE LENGTH=50"
         },
         {
@@ -114,6 +141,9 @@
           "macro": "CLEAR_NOZZLE",
           "label": "Clean nozzle",
           "idle_only": true,
+          "needs": [
+            "nozzle.clean"
+          ],
           "example": "Kiln OS: brush the nozzle at the purge box"
         },
         {
@@ -135,78 +165,117 @@
           "macro": "KILN_IFS_LOAD",
           "label": "Load slot",
           "idle_only": true,
+          "needs": [
+            "ifs"
+          ],
           "example": "KILN_IFS_LOAD SLOT=2"
         },
         {
           "macro": "KILN_IFS_EJECT",
           "label": "Eject slot",
           "idle_only": true,
+          "needs": [
+            "ifs"
+          ],
           "example": "KILN_IFS_EJECT SLOT=3"
         },
         {
           "macro": "KILN_IFS_PREFEED",
           "label": "Pre-feed slot",
           "idle_only": true,
+          "needs": [
+            "ifs"
+          ],
           "example": "KILN_IFS_PREFEED SLOT=4"
         },
         {
           "macro": "KILN_IFS_SLOT",
           "label": "Slot material",
           "idle_only": false,
+          "needs": [
+            "ifs"
+          ],
           "example": "KILN_IFS_SLOT SLOT=1 TYPE=PLA COLOR=FF0000 TEMP=215"
         },
         {
           "macro": "KILN_IFS_REFILL",
           "label": "Auto-refill",
           "idle_only": false,
+          "needs": [
+            "ifs"
+          ],
           "example": "KILN_IFS_REFILL ENABLE=1 MATCH=similar"
         },
         {
           "macro": "KILN_IFS_TOOL_MAP",
           "label": "Tool to slot",
           "idle_only": true,
+          "needs": [
+            "ifs"
+          ],
           "example": "KILN_IFS_TOOL_MAP MODE=loaded"
         },
         {
           "macro": "KILN_IFS_FIND_SLOT",
           "label": "Find the toolhead's slot",
           "idle_only": true,
+          "needs": [
+            "ifs"
+          ],
           "example": "KILN_IFS_FIND_SLOT"
         },
         {
           "macro": "KILN_IFS_STOP",
           "label": "Stop IFS",
           "idle_only": false,
+          "needs": [
+            "ifs"
+          ],
           "example": "KILN_IFS_STOP"
         },
         {
           "macro": "T0",
           "label": "Slot of T0",
           "idle_only": true,
+          "needs": [
+            "ifs"
+          ],
           "example": "Kiln OS: load the slot tool 0 maps to"
         },
         {
           "macro": "T1",
           "label": "Slot of T1",
           "idle_only": true,
+          "needs": [
+            "ifs"
+          ],
           "example": "Kiln OS: load the slot tool 1 maps to"
         },
         {
           "macro": "T2",
           "label": "Slot of T2",
           "idle_only": true,
+          "needs": [
+            "ifs"
+          ],
           "example": "Kiln OS: load the slot tool 2 maps to"
         },
         {
           "macro": "T3",
           "label": "Slot of T3",
           "idle_only": true,
+          "needs": [
+            "ifs"
+          ],
           "example": "Kiln OS: load the slot tool 3 maps to"
         },
         {
           "macro": "IFS_INFO",
           "label": "IFS status",
           "idle_only": false,
+          "needs": [
+            "ifs"
+          ],
           "example": "Kiln OS: slots, filament, loaded slot"
         }
       ],
@@ -237,18 +306,28 @@
           "macro": "KILN_PID_TUNE",
           "label": "PID tune",
           "idle_only": true,
+          "needs": [
+            "setup_wizard"
+          ],
           "example": "KILN_PID_TUNE HEATERS=extruder"
         },
         {
           "macro": "KILN_SHAPER_TUNE",
           "label": "Input shaper",
           "idle_only": true,
+          "needs": [
+            "setup_wizard",
+            "motion.accelerometer"
+          ],
           "example": "KILN_SHAPER_TUNE"
         },
         {
           "macro": "SETUP_WIZARD",
           "label": "Setup wizard",
           "idle_only": true,
+          "needs": [
+            "setup_wizard"
+          ],
           "example": "Kiln OS: run the setup wizard again on the touch screen"
         },
         {
@@ -274,24 +353,36 @@
           "macro": "LOAD_CELL_TARE",
           "label": "Tare load cell",
           "idle_only": true,
+          "needs": [
+            "probe.load_cell"
+          ],
           "example": "Kiln OS: zero the bed strain gauges"
         },
         {
           "macro": "IFS_TUNE_RUN",
           "label": "Tune IFS swaps",
           "idle_only": true,
+          "needs": [
+            "ifs"
+          ],
           "example": "Kiln OS: feed speed, load distances, unload length"
         },
         {
           "macro": "IFS_PURGE_TEST",
           "label": "Purge test",
           "idle_only": true,
+          "needs": [
+            "ifs"
+          ],
           "example": "Kiln OS: swap without flush, then a row of dots"
         },
         {
           "macro": "IFS_PURGE_RESULT",
           "label": "Purge test result",
           "idle_only": true,
+          "needs": [
+            "ifs"
+          ],
           "example": "Kiln OS: save the flush from IFS_PURGE_TEST, DOT="
         }
       ],
@@ -313,6 +404,9 @@
           "macro": "TRASH_OFFSET",
           "label": "Purge box spot",
           "idle_only": true,
+          "needs": [
+            "purge.location"
+          ],
           "example": "Kiln OS: move the purge box spot, X= Y= MOVE=1, RESET=1"
         },
         {
@@ -337,6 +431,9 @@
           "macro": "KILN_WEBUI",
           "label": "Web interface",
           "idle_only": false,
+          "needs": [
+            "webui"
+          ],
           "example": "Kiln OS: Fluidd or Mainsail on port 80, NAME="
         },
         {
@@ -376,6 +473,9 @@
           "macro": "KILN_PLUGINS",
           "label": "Plugins",
           "idle_only": false,
+          "needs": [
+            "plugins"
+          ],
           "example": "KILN_PLUGINS PAGE=install"
         }
       ],
@@ -391,18 +491,27 @@
           "macro": "KILN_NOZZLE_GUARD",
           "label": "Nozzle guard",
           "idle_only": false,
+          "needs": [
+            "safety.nozzle_force"
+          ],
           "example": "KILN_NOZZLE_GUARD ARM=1"
         },
         {
           "macro": "KILN_RESUME_INTERRUPTED",
           "label": "Resume after power cut",
           "idle_only": true,
+          "needs": [
+            "print.power_loss_resume"
+          ],
           "example": "KILN_RESUME_INTERRUPTED"
         },
         {
           "macro": "KILN_CLEAR_INTERRUPTED",
           "label": "Forget interrupted print",
           "idle_only": true,
+          "needs": [
+            "print.power_loss_resume"
+          ],
           "example": "KILN_CLEAR_INTERRUPTED"
         },
         {
@@ -430,36 +539,54 @@
           "macro": "KILN_CAMERA_SNAPSHOT",
           "label": "Snapshot",
           "idle_only": false,
+          "needs": [
+            "camera"
+          ],
           "example": "KILN_CAMERA_SNAPSHOT LIGHT=1"
         },
         {
           "macro": "KILN_CAMERA_STATUS",
           "label": "Camera status",
           "idle_only": false,
+          "needs": [
+            "camera"
+          ],
           "example": "KILN_CAMERA_STATUS"
         },
         {
           "macro": "KILN_CAMERA_AUTO",
           "label": "Auto snapshots",
           "idle_only": false,
+          "needs": [
+            "camera"
+          ],
           "example": "KILN_CAMERA_AUTO SNAP=both LIGHT=1"
         },
         {
           "macro": "KILN_CAMERA_RESTART",
           "label": "Restart cameras",
           "idle_only": true,
+          "needs": [
+            "camera"
+          ],
           "example": "KILN_CAMERA_RESTART"
         },
         {
           "macro": "KILN_CAMERA_ON",
           "label": "Cameras on",
           "idle_only": true,
+          "needs": [
+            "camera"
+          ],
           "example": "KILN_CAMERA_ON"
         },
         {
           "macro": "KILN_CAMERA_OFF",
           "label": "Cameras off",
           "idle_only": true,
+          "needs": [
+            "camera"
+          ],
           "example": "KILN_CAMERA_OFF"
         }
       ],

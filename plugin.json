@@ -1,7 +1,7 @@
 {
   "name": "macro-pack",
   "description": "Everyday printer macros for Fluidd and Mainsail: light, preheat, park, purge, IFS, calibration, plugins menu, grouped in the macro panels",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "author": "djvalic",
   "url": "https://github.com/djvalic/kiln-macro-pack",
   "requires_os": "1.12",

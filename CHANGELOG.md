@@ -1,5 +1,42 @@
 # Changelog
 
+## kiln-macro-pack 1.5.0 (Kiln OS plugin)
+
+Ready for Kiln OS 1.3 (plugin API 1.22). On the AD5X nothing else changes: apart from Install more
+leaving out plugins made for other printers (below), every macro sends the same lines and gives the
+same messages, and Fluidd and Mainsail get the same groups and buttons (`tests/test_golden.py`
+checks this against 1.4.0). Still needs plugin API 1.12 (Kiln OS v1.0.1).
+
+- The macros no longer assume one extruder and a heated bed. Without a bed, `KILN_PREHEAT` heats only
+  the nozzle (`BED=` other than 0 is an error), `KILN_PID_TUNE` tunes the extruder (`HEATERS=bed` or
+  `both` is an error), and `KILN_BED_SOAK_CALIBRATE` says the printer has no heated bed. With more
+  than one extruder, `KILN_PREHEAT`, `KILN_PURGE`, `KILN_IFS_LOAD` and `KILN_IFS_SLOT` use the active
+  extruder, and `KILN_COOLDOWN` waits until all of them are under 50 C.
+- `KILN_PLUGINS` reads `printer.kiln_plugins` (plugin API 1.20) and falls back to
+  `printer.ad5x_plugins` on older Kiln OS. On the AD5X both are the same.
+- `KILN_PLUGINS` follows plugin API 1.22's printer rules on printers other than the AD5X:
+  - A plugin's page says whether the plugin is made for this printer, needs extra hardware, or is
+    for other printers, and why it doesn't run there.
+  - The main page marks those plugins **blocked** or **confirm**.
+  - A plugin that needs its owner's confirmation asks with Kiln's warning. Its **Enable anyway**
+    sends `ENABLE_PLUGIN FORCE=1`. A plugin that is already on but is skipped has
+    **Run on this printer** instead.
+  - A plugin that lacks hardware has no Enable.
+  - Install more offers only the plugins that fit this printer. A plugin that doesn't say which
+    printers it is for asks first, then installs with `FORCE=1`.
+  - None of this shows on the AD5X, except the next point.
+- On every printer, the AD5X too, `KILN_PLUGINS` Install more no longer offers a plugin from the
+  plugin list whose `devices` names neither `*` nor this printer (one of its compatible names, as
+  Kiln OS matches them), for example a plugin made only for the Creator 5 on an AD5X. The page
+  counts them as for other printers, and `ACTION=install` refuses them. Plugins without a `devices`
+  list are offered as before, and plugins already installed are never hidden.
+- `ui-groups.json`: macros list what they need from the printer (`needs`: kiln_os feature names
+  such as `ifs` and `soak`, or device features such as `light.chamber` and `camera`). The
+  Moonraker part asks Kiln OS what the printer has (`/machine/kiln_os/info`) and adds only the
+  buttons whose needs are met. Buttons it leaves out are added at a later start once the printer has
+  what they need. Without that information (older Kiln OS) it adds every button, as before.
+  `KILN_MACRO_PACK_UI` lists the buttons it left out.
+
 ## kiln-macro-pack 1.4.0 (Kiln OS plugin)
 
 - A new **Test features** group in Fluidd and Mainsail with Kiln OS's kiln-host macros: `KILN_HOST`

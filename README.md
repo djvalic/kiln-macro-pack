@@ -55,10 +55,10 @@ deletes it).
 | File | What |
 |---|---|
 | `plugin.cfg` | The macros |
-| `ui-groups.json` | The groups, button labels and which buttons are off while printing |
+| `ui-groups.json` | The groups, button labels, which buttons are off while printing, and what each needs from the printer |
 | `moonraker/components/kiln_macro_pack.py` | Adds and removes the groups in Fluidd and Mainsail |
 | `moonraker.conf` | Loads the component; updates from Fluidd |
-| `tests/` | `python3 tests/test_macros.py` and the others; with `KILN_TOOLS=<kiln-os>/tools` also Kiln's plugin manager and the name check |
+| `tests/` | `python3 tests/test_macros.py` and the others; with `KILN_TOOLS=<kiln-os>/tools` also Kiln's plugin manager and the name check. `tests/test_golden.py` holds the AD5X to what 1.4.0 did (`tests/golden.py`), apart from Install more leaving out plugins made for other printers |
 | `tools/gen_wiki.py` | Writes the wiki's macro sections from `plugin.cfg` and `ui-groups.json` |
 
 ## Licence

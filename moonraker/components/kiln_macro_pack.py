@@ -42,6 +42,19 @@
 # Anything that doesn't look like the shapes above (another version of the
 # web interface) is left alone, with a line in the log and in status.
 #
+# A macro of ui-groups.json may name what it needs ("needs": feature
+# names). Before each apply the pack asks Kiln OS what this printer has
+# (GET /machine/kiln_os/info, in Moonraker) and offers only the macros
+# whose needs hold (filter_spec): a printer without a chamber light gets
+# no light buttons. A need is a kiln_os feature name (OS_FEATURES, from
+# docs/api.md: "soak", "ifs") or a device feature name (device.features,
+# docs/devices.md: "light.chamber", "camera"). Without the info (an older
+# Kiln OS, or kiln_os not answering) every macro is offered, as before; a
+# device feature name the image doesn't list is taken as there (a registry
+# older than the name); one the printer finds at start and hasn't yet
+# (device.pending) waits for a later start. A macro left out isn't
+# recorded as offered, so it comes once the printer has what it needs.
+#
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import asyncio
 import copy
@@ -74,6 +87,14 @@ MAINSAIL_LAYOUTS = ("mobileLayout", "tabletLayout1", "tabletLayout2",
 # starts. Without settings yet, look again this often, this many times.
 RETRY_S = 10.
 RETRIES = 36
+# What this printer has: kiln_os's info endpoint, called inside Moonraker
+KILN_INFO_METHOD = "machine.kiln_os.info"
+# kiln_os's feature names (docs/api.md, "Feature names"); any other need is
+# a device feature (docs/devices.md, "Feature names")
+OS_FEATURES = ("ifs", "soak", "setup_wizard", "plugins", "kernel_retry",
+               "boot_recovery", "return_stock", "3mf_upload", "print_error",
+               "updates", "lane_data", "memory_mode", "ifs_firmware",
+               "webui", "kiln_host")
 
 # Camera (KILN_CAMERA_*): Kiln OS runs one ustreamer per USB camera
 # (S64ad5x-camera), camera n on 127.0.0.1:8089+n, at most two; its
@@ -101,6 +122,57 @@ def load_spec(path: pathlib.Path = SPEC) -> Dict[str, Any]:
     if not isinstance(spec.get("groups"), list):
         raise ValueError("ui-groups.json: no groups")
     return spec
+
+
+def need_state(name: str, info: Dict[str, Any]) -> str:
+    """'yes', 'no' or 'wait' (found at start, not yet) for one need on the
+    printer kiln_os's INFO describes"""
+    if name in OS_FEATURES:
+        feats = info.get("features")
+        if not isinstance(feats, list):
+            return "yes"
+        return "yes" if name in feats else "no"
+    dev = info.get("device")
+    feats = dev.get("features") if isinstance(dev, dict) else None
+    if not isinstance(feats, dict):
+        return "yes"            # no device.json: the AD5X, as before
+    if name in (dev.get("pending") or []):
+        return "wait"
+    if name not in feats:
+        return "yes"            # a name newer than this image's registry
+    return "yes" if feats[name] is True else "no"
+
+
+def filter_spec(spec: Dict[str, Any], info: Any
+                ) -> Tuple[Dict[str, Any], Dict[str, List[str]]]:
+    """SPEC with only the macros whose needs hold on the printer INFO (GET
+    /machine/kiln_os/info's answer) describes, and a group whose macros
+    are all left out left out too. INFO None (or not an object): SPEC as
+    it is. Returns it and {"hidden": ["MACRO (needs a, b)"], "waiting":
+    [...]}, the macros left out because the printer lacks a need, and
+    those waiting for one the printer hasn't found yet."""
+    left: Dict[str, List[str]] = {"hidden": [], "waiting": []}
+    if not isinstance(info, dict):
+        return spec, left
+    groups = []
+    for g in spec.get("groups", []):
+        keep = []
+        for m in g.get("macros", []):
+            states = {n: need_state(n, info) for n in m.get("needs") or ()}
+            lacks = [n for n, s in states.items() if s == "no"]
+            wait = [n for n, s in states.items() if s == "wait"]
+            if lacks:
+                left["hidden"].append("%s (needs %s)" % (
+                    m["macro"], ", ".join(lacks)))
+            elif wait:
+                left["waiting"].append("%s (needs %s)" % (
+                    m["macro"], ", ".join(wait)))
+            else:
+                keep.append(m)
+        if keep or not g.get("macros"):
+            groups.append(g if len(keep) == len(g.get("macros", []))
+                          else dict(g, macros=keep))
+    return dict(spec, groups=groups), left
 
 
 def new_record() -> Dict[str, Any]:
@@ -444,7 +516,8 @@ def mainsail_remove(cur: Dict[str, Any], dashboard: Any,
 
 
 def status_lines(fl: Any, ms: Any, rec: Dict[str, Any],
-                 spec: Dict[str, Any]) -> List[str]:
+                 spec: Dict[str, Any],
+                 left: Optional[Dict[str, List[str]]] = None) -> List[str]:
     lines = []
     f = rec["fluidd"]
     if fl is None:
@@ -473,6 +546,13 @@ def status_lines(fl: Any, ms: Any, rec: Dict[str, Any],
                          "Management: Expert")
     if not (f["offered"] or m["offered"]):
         lines.append("Nothing applied yet: KILN_MACRO_PACK_UI ACTION=apply")
+    left = left or {}
+    if left.get("hidden"):
+        lines.append("Left out, this printer doesn't have what they need: "
+                     + "; ".join(left["hidden"]))
+    if left.get("waiting"):
+        lines.append("Waiting for the printer to find what they need: "
+                     + "; ".join(left["waiting"]))
     return lines
 
 
@@ -537,6 +617,8 @@ class MacroPack:
         self.lock = asyncio.Lock()
         self.retry_task: Optional[asyncio.Task] = None
         self.last_notes: List[str] = []
+        # The macros the last apply left out for this printer (filter_spec)
+        self.left_out: Dict[str, List[str]] = {"hidden": [], "waiting": []}
         try:
             self.spec = load_spec()
         except Exception:
@@ -594,19 +676,38 @@ class MacroPack:
     async def _get(self, ns: str, key: str) -> Any:
         return await self.db.get_item(ns, key, None)
 
+    async def _kiln_info(self) -> Optional[Dict[str, Any]]:
+        """GET /machine/kiln_os/info's answer, or None (an older Kiln OS,
+        kiln_os not loaded or not answering): every macro is offered then"""
+        it = self.server.lookup_component("internal_transport", None)
+        if it is None:
+            return None
+        try:
+            info = await it.call_method(KILN_INFO_METHOD)
+        except Exception as e:
+            logging.info("kiln_macro_pack: no kiln_os info (%s): every "
+                         "macro offered", e)
+            return None
+        return info if isinstance(info, dict) else None
+
     async def apply(self) -> List[str]:
         """Merge what is still to offer; returns the interfaces that have
         no settings yet (looked at again later)."""
         if self.db is None:
             return []
         async with self.lock:
+            spec, self.left_out = filter_spec(self.spec,
+                                              await self._kiln_info())
+            for line in self.left_out["hidden"]:
+                logging.info("kiln_macro_pack: left out for this printer: "
+                             "%s", line)
             rec = fix_record(await self._get(NS, "installed"))
             missing, notes = [], []
             fl = await self._get("fluidd", "macros")
             if fl is None:
                 missing.append("fluidd")
             elif fluidd_shape_ok(fl):
-                new, n = fluidd_apply(fl, rec, self.spec)
+                new, n = fluidd_apply(fl, rec, spec)
                 if new != fl:
                     await self.db.insert_item("fluidd", "macros", new)
                 notes += n
@@ -617,7 +718,7 @@ class MacroPack:
             if ms is None:
                 missing.append("mainsail")
             elif mainsail_shape_ok(ms):
-                new, n = mainsail_apply(ms, rec, self.spec)
+                new, n = mainsail_apply(ms, rec, spec)
                 if new != ms:
                     await self.db.insert_item("mainsail", "macros", new)
                 notes += n
@@ -663,7 +764,7 @@ class MacroPack:
         rec = fix_record(await self._get(NS, "installed"))
         return status_lines(await self._get("fluidd", "macros"),
                             await self._get("mainsail", "macros"), rec,
-                            self.spec)
+                            self.spec, self.left_out)
 
     async def _remote_ui(self, action: Any = "status") -> None:
         action = str(action or "status").strip().lower()

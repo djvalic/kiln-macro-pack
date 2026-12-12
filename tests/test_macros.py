@@ -1109,5 +1109,412 @@ class Plugins(unittest.TestCase):
                                 for t in d.texts), d.texts)
 
 
+# Printers other than the AD5X (pack 1.5): no heated bed, two extruders,
+# and plugin API 1.22's plugin rules. The AD5X's answers are
+# tests/test_golden.py's.
+
+def no_bed():
+    return printer_with(**{"heater_bed": DELETE,
+                           "configfile|settings|heater_bed": DELETE})
+
+
+def two_extruders(active="extruder1"):
+    p = printer_with(**{"toolhead|extruder": active})
+    p["configfile"]["settings"]["extruder1"] = {"max_temp": 280.,
+                                               "min_extrude_temp": 180.}
+    p["configfile"]["settings"]["extruder_stepper belt"] = {}
+    p["extruder1"] = {"target": 0., "temperature": 25.}
+    return p
+
+
+class OtherPrinters(unittest.TestCase):
+    def test_every_call_answers(self):
+        """The golden record's calls on printers without a bed, with two
+        extruders, without either IFS object, or with no toolhead
+        extruder: a Klipper error at most, never a Jinja failure"""
+        import golden
+        states = golden.printers()
+        variants = {"no_bed": no_bed, "two": two_extruders,
+                    "none_active": lambda: printer_with(
+                        **{"toolhead|extruder": ""})}
+        r = golden.Renderer()
+        for section, name, params, pn in golden.all_cases():
+            for vn, make in variants.items():
+                p = make()
+                # keep the call's own state where it differs from idle
+                for k, v in states[pn].items():
+                    if k not in ("heater_bed", "configfile", "toolhead"):
+                        p[k] = v
+                with self.subTest(macro=name, params=params, state=pn,
+                                  printer=vn):
+                    out = r(section, name, params, p)
+                    self.assertNotIn("exception", out)
+
+    def test_preheat_without_bed(self):
+        run = render("KILN_PREHEAT", {"MATERIAL": "PLA", "WAIT": "1"},
+                     no_bed())
+        self.assertEqual(run.names(), ["M104", "RESPOND", "M109"])
+        self.assertEqual(run.find("RESPOND")[0]["MSG"],
+                         "Preheat: nozzle 210 C (PLA)")
+        run = render("KILN_PREHEAT", {"NOZZLE": "200", "BED": "0"}, no_bed())
+        self.assertEqual(run.names(), ["M104", "RESPOND"])
+        run = render("KILN_PREHEAT", {"NOZZLE": "200"}, no_bed())
+        self.assertEqual(run.find("M104"), [{"S": "200.0"}])
+        for bed in ("60", "abc"):
+            with self.assertRaises(ActionError) as cm:
+                render("KILN_PREHEAT", {"NOZZLE": "200", "BED": bed},
+                       no_bed())
+            self.assertIn("no heated bed", str(cm.exception))
+
+    def test_bed_jobs_without_bed(self):
+        with self.assertRaises(ActionError) as cm:
+            render("KILN_BED_SOAK_CALIBRATE", {"BED": "60"}, no_bed())
+        self.assertIn("no heated bed", str(cm.exception))
+        run = render("KILN_PID_TUNE", {"CONFIRM": "1"}, no_bed())
+        self.assertEqual(run.find("SETUP_WIZARD_STEP"), [
+            {"STEP": "pid", "HEATERS": "extruder", "WAIT": "1"}])
+        for h in ("bed", "both"):
+            with self.assertRaises(ActionError) as cm:
+                render("KILN_PID_TUNE", {"HEATERS": h}, no_bed())
+            self.assertIn("no heated bed", str(cm.exception))
+
+    def test_active_extruder(self):
+        # Its max_temp caps, its target feeds the purge
+        with self.assertRaises(ActionError) as cm:
+            render("KILN_PREHEAT", {"NOZZLE": "290", "BED": "60"},
+                   two_extruders())
+        self.assertIn("0 to 280", str(cm.exception))
+        p = two_extruders()
+        p["ifs"]["channel"] = 0
+        p["extruder1"]["target"] = 240.
+        run = render("KILN_PURGE", {}, p)
+        self.assertEqual(run.find("M109"), [{"S": "240.0"}])
+        with self.assertRaises(ActionError):
+            render("KILN_IFS_LOAD", {"SLOT": "1", "TEMP": "290"},
+                   two_extruders())
+        run = render("KILN_IFS_LOAD", {"SLOT": "1", "TEMP": "290"},
+                     two_extruders("extruder"))
+        self.assertEqual(run.find("IFS_LOAD")[0]["TEMP"], "290")
+        with self.assertRaises(ActionError) as cm:
+            render("KILN_PURGE", {}, two_extruders("extruder7"))
+        self.assertIn("no extruder (extruder7)", str(cm.exception))
+
+    def test_cooldown_waits_for_every_extruder(self):
+        def step(e0, e1):
+            p = two_extruders()
+            p["extruder"].update(e0)
+            p["extruder1"].update(e1)
+            return render("_KILN_MACRO_PACK_COOL_STEP", {}, p)
+        run = step({"temperature": 45.}, {"temperature": 80.})
+        self.assertEqual(run.names(), ["UPDATE_DELAYED_GCODE"])
+        run = step({"temperature": 45.}, {"temperature": 40.})
+        self.assertEqual(run.names(), ["M106", "RESPOND"])
+        self.assertEqual(run.find("RESPOND")[0]["MSG"],
+                         "Cooldown done: nozzle 45 C, part fan off")
+        run = step({"temperature": 45.}, {"temperature": 80.,
+                                          "target": 200.})
+        self.assertIn("heating again", run.find("RESPOND")[0]["MSG"])
+        # No extruder at all: nothing to wait for
+        p = printer_with(**{"extruder": DELETE,
+                            "configfile|settings|extruder": DELETE})
+        run = render("_KILN_MACRO_PACK_COOL_STEP", {}, p)
+        self.assertEqual(run.find("RESPOND")[0]["MSG"],
+                         "Cooldown done: part fan off")
+
+
+def creator_status():
+    """printer.kiln_plugins on a printer other than the AD5X (plugin API
+    1.22), from plugins_status(): notify on but not confirmed (it names no
+    printer), power-relay off and made for the AD5X (root), lights needing
+    a chamber light the printer lacks, zmod-compat made for any printer;
+    the catalog's timelapse names no printer, webslicer is the AD5X's, nfc
+    needs extra hardware"""
+    st = plugins_status()
+    st["api_version"] = "1.22"
+    sort = {"group": "fits", "missing": [], "missing_choices": [],
+            "reason": "", "pending": [], "uses_missing": []}
+    for i in st["available"].values():
+        i.update(dict(sort), devices=None, legacy=True, declared=False,
+                 confirm="undeclared", confirmed=False, parts={},
+                 blocked="")
+    for e in st["catalog"].values():
+        e.update(dict(sort), devices=None, hardware=None, parts=None,
+                 declared=False, legacy=True)
+    a = st["available"]
+    a["notify"]["blocked"] = (
+        "not confirmed for this printer: This plugin doesn't say it "
+        "supports this printer. It may have been made for the AD5X. Check "
+        "its pins and settings first. To run it anyway: ENABLE_PLUGIN "
+        "NAME=notify FORCE=1")
+    a["power-relay"].update(
+        devices=["flashforge,ad5x"], declared=True, legacy=False,
+        group="other", reason="device", confirm="other",
+        blocked="not confirmed for this printer: Made for the AD5X. It may "
+                "drive the wrong pins on this printer. To run it anyway: "
+                "ENABLE_PLUGIN NAME=power-relay FORCE=1")
+    a["future"].update(compatible=True, devices=["*"], declared=True,
+                       confirm="", legacy=False)
+    a["lights"] = dict(a["future"], description="Idle light",
+                       version="0.3.0", community=False,
+                       group="addable", missing=["light.chamber"],
+                       missing_choices=[["light.chamber"]],
+                       blocked="needs light.chamber; this printer has none")
+    a["zmod-compat"].update(devices=["*"], declared=True, confirm="",
+                            legacy=False)
+    c = st["catalog"]
+    c["webslicer"].update(devices=["flashforge,ad5x"], declared=True,
+                          legacy=False, group="other", reason="device")
+    c["nfc"] = dict(c["timelapse"], title="LaneTag NFC", description="Tags",
+                    group="addable", missing=["nfc.reader"],
+                    missing_choices=[["nfc.reader"]], declared=True,
+                    legacy=False, devices=["*"])
+    st["device"] = {"id": "creator5", "ad5x": False,
+                    "compatible": ["flashforge,creator5"]}
+    return st
+
+
+def creator_printer(state_="standby"):
+    p = printer_with(**{"print_stats|state": state_})
+    p["kiln_plugins"] = creator_status()
+    return p
+
+
+class PluginRules122(unittest.TestCase):
+    follow = Plugins.follow
+    check_lines = Plugins.check_lines
+
+    def page(self, params):
+        d = Dialog(render("KILN_PLUGINS", params, creator_printer()))
+        self.check_lines(d)
+        return d
+
+    def test_kiln_plugins_first(self):
+        # Both there (an AD5X has the same object twice): kiln_plugins wins
+        p = creator_printer()
+        p["ad5x_plugins"] = plugins_status()
+        self.assertIn("Plugin API 1.22", Dialog(render(
+            "KILN_PLUGINS", {}, p)).texts[0])
+        # Only the old name (Kiln OS before plugin API 1.20)
+        self.assertIn("Plugin API 1.17", page().texts[0])
+
+    def test_main_page_marks(self):
+        d = self.page({})
+        b = {x[1].split("=", 1)[1]: x for x in d.buttons}
+        self.assertEqual(b["lights"][0], "lights 0.3.0 - off, blocked")
+        self.assertEqual(b["lights"][2], "error")
+        # update first; confirm doesn't fit after "on, update" (the page
+        # shows it)
+        self.assertEqual(b["notify"][0], "Notifications 1.4.2 - on, update")
+        self.assertEqual(b["notify"][2], "warning")
+        self.assertEqual(b["power-relay"][0],
+                         "Power relay 0.2.0 - off, confirm")
+        self.assertEqual(b["power-relay"][2], "warning")
+        self.assertEqual(b["zmod-compat"][0], "zmod-compat 1.4.0 - on")
+
+    def test_pages_show_group_and_blocked(self):
+        d = self.page({"PLUGIN": "lights"})
+        self.assertIn("Needs extra hardware: light.chamber.", d.texts)
+        self.assertIn("Doesn't run on this printer: needs light.chamber, "
+                      "this printer has none", d.texts)
+        self.assertNotIn("Enable", d.labels())
+        d = self.page({"PLUGIN": "power-relay"})
+        self.assertIn("Made for the AD5X.", d.texts)
+        self.assertTrue(any(t.startswith("Doesn't run on this printer: not "
+                                         "confirmed") for t in d.texts))
+        self.assertIn("Enable (needs root)", d.labels())
+        d = self.page({"PLUGIN": "zmod-compat"})
+        self.assertIn("Made for this printer.", d.texts)
+        d = self.page({"PLUGIN": "notify"})
+        self.assertIn("Doesn't say which printers it is for.", d.texts)
+        self.assertEqual(d.labels()[:3], ["Update", "Run on this printer",
+                                          "Disable"])
+
+    def test_enable_needs_force(self):
+        p = creator_printer()
+        seen, run = self.follow({"ACTION": "enable",
+                                 "PLUGIN": "power-relay"}, p)
+        self.assertEqual(len(seen), 2)                  # warning, then root
+        self.assertTrue(any(t.startswith("Made for the AD5X. It may drive "
+                                         "the wrong pins") for t in
+                            seen[0].texts), seen[0].texts)
+        self.assertEqual(seen[0].footer[-1][0], "Enable anyway")
+        self.assertEqual(run.cmds[1], ("ENABLE_PLUGIN", {
+            "NAME": "power-relay", "ROOT": "1", "FORCE": "1"}))
+        # On but skipped until confirmed: Run on this printer
+        seen, run = self.follow({"ACTION": "enable", "PLUGIN": "notify"}, p)
+        self.assertEqual(len(seen), 1)
+        self.assertIn("It may have been made for the AD5X", " ".join(
+            seen[0].texts))
+        self.assertEqual(run.cmds[1], ("ENABLE_PLUGIN", {
+            "NAME": "notify", "FORCE": "1"}))
+        # CONFIRM=1 without FORCE=1 asks again instead of a refused command
+        run = render("KILN_PLUGINS", {"ACTION": "enable", "PLUGIN": "notify",
+                                      "CONFIRM": "1"}, p)
+        self.assertNotIn("ENABLE_PLUGIN", run.names())
+        # Confirmed already: no FORCE=1, and on is on
+        p["kiln_plugins"]["available"]["notify"].update(confirmed=True,
+                                                         blocked="")
+        with self.assertRaises(ActionError) as cm:
+            render("KILN_PLUGINS", {"ACTION": "enable", "PLUGIN": "notify"},
+                   p)
+        self.assertIn("is on already", str(cm.exception))
+        self.assertIn("Confirmed for this printer.", " ".join(Dialog(render(
+            "KILN_PLUGINS", {"PLUGIN": "notify"}, p)).texts))
+
+    def test_blocked_by_hardware_refused(self):
+        with self.assertRaises(ActionError) as cm:
+            render("KILN_PLUGINS", {"ACTION": "enable", "PLUGIN": "lights",
+                                    "CONFIRM": "1", "FORCE": "1"},
+                   creator_printer())
+        self.assertIn("needs light.chamber", str(cm.exception))
+
+    def test_install_page(self):
+        d = self.page({"PAGE": "install"})
+        self.assertEqual([b[1] for b in d.buttons],
+                         ["KILN_PLUGINS ACTION=install PLUGIN=timelapse"])
+        self.assertIn("LaneTag NFC: needs extra hardware (nfc.reader)",
+                      d.texts)
+        self.assertIn("1 more are for other printers.", d.texts)
+        self.assertIn("1 more need a newer Kiln OS.", d.texts)
+        seen, run = self.follow({"ACTION": "install",
+                                 "PLUGIN": "timelapse"}, creator_printer())
+        self.assertEqual(seen[0].footer[-1][0], "Install anyway")
+        self.assertEqual(run.cmds[1], ("INSTALL_PLUGIN", {
+            "NAME": "timelapse", "ENABLE": "1", "FORCE": "1"}))
+        for n, why in (("webslicer", "Made for the AD5X"),
+                       ("nfc", "Needs extra hardware: nfc.reader")):
+            with self.assertRaises(ActionError) as cm:
+                render("KILN_PLUGINS", {"ACTION": "install", "PLUGIN": n},
+                       creator_printer())
+            self.assertIn(why, str(cm.exception))
+
+    def test_every_button_works(self):
+        for start in ({}, {"PAGE": "install"}, {"PLUGIN": "notify"},
+                      {"PLUGIN": "power-relay"}, {"PLUGIN": "lights"},
+                      {"PLUGIN": "zmod-compat"}, {"PLUGIN": "future"}):
+            for b in self.page(start).all_buttons():
+                with self.subTest(start=start, button=b[0]):
+                    cmd, params = kmp.parse(b[1])
+                    run = render(cmd, params, creator_printer())
+                    self.assertTrue(run.lines)
+
+
+def ad5x_status(**devices):
+    """printer.kiln_plugins on the AD5X (plugin API 1.22, device.ad5x
+    true): every catalog entry and installed plugin fits (the AD5X's
+    groups), DEVICES gives catalog entries (and installed plugins) a
+    devices list; spare is an installed plugin made for the Creator 5"""
+    st = plugins_status()
+    st["api_version"] = "1.22"
+    sort = {"group": "fits", "missing": [], "missing_choices": [],
+            "reason": "", "pending": [], "uses_missing": []}
+    for i in st["available"].values():
+        i.update(dict(sort), devices=None, legacy=True, declared=False,
+                 confirm="", confirmed=False, parts={}, blocked="")
+    for e in st["catalog"].values():
+        e.update(dict(sort), devices=None, hardware=None, parts=None,
+                 declared=False, legacy=True)
+    st["available"]["spare"] = dict(
+        st["available"]["notify"], description="Mine", version="0.1.0",
+        update=False, devices=["flashforge,creator5"], declared=True,
+        legacy=False, group="other", reason="device")
+    for n, devs in devices.items():
+        e = st["catalog"][n]
+        e.update(devices=devs, declared=True, legacy=False)
+        if devs and "*" not in devs and "flashforge,ad5x" not in devs:
+            e.update(group="other", reason="device")
+    st["device"] = {"id": "ad5x", "ad5x": True,
+                    "compatible": ["flashforge,ad5x", "ingenic,x2600"]}
+    return st
+
+
+def ad5x_printer(**devices):
+    p = printer_with(**{"print_stats|state": "standby"})
+    p["kiln_plugins"] = ad5x_status(**devices)
+    return p
+
+
+class DevicesOnInstallPage(unittest.TestCase):
+    """Install more leaves out the catalog plugins whose devices don't name
+    this printer, on every printer, the AD5X too (owner 2026-12-11, as
+    Kiln's devices_match: "*" or one of device.compatible)"""
+    def install_page(self, p):
+        d = Dialog(render("KILN_PLUGINS", {"PAGE": "install"}, p))
+        return d, [b[1].split("PLUGIN=")[1] for b in d.buttons]
+
+    def test_ad5x_creator5_only_hidden(self):
+        p = ad5x_printer(timelapse=["flashforge,creator5"])
+        d, offered = self.install_page(p)
+        self.assertEqual(offered, ["webslicer"])
+        self.assertFalse(any(t.startswith("Timelapse") for t in d.texts))
+        self.assertIn("1 more are for other printers.", d.texts)
+        for params in ({"ACTION": "install", "PLUGIN": "timelapse"},
+                       {"ACTION": "install", "PLUGIN": "timelapse",
+                        "CONFIRM": "1"}):
+            with self.assertRaises(ActionError) as cm:
+                render("KILN_PLUGINS", params, p)
+            self.assertEqual(str(cm.exception),
+                             "KILN_PLUGINS: timelapse is not for this "
+                             "printer: Made for the Creator 5.")
+        # By its devices, not the group: a status that says fits
+        p["kiln_plugins"]["catalog"]["timelapse"].update(group="fits",
+                                                         reason="")
+        self.assertEqual(self.install_page(p)[1], ["webslicer"])
+        # A Kiln OS with no device in the status is the AD5X
+        del p["kiln_plugins"]["device"]
+        self.assertEqual(self.install_page(p)[1], ["webslicer"])
+
+    def test_ad5x_any_printer_shown(self):
+        p = ad5x_printer(timelapse=["*"],
+                         webslicer=["flashforge,creator5", "*"])
+        d, offered = self.install_page(p)
+        self.assertEqual(offered, ["timelapse", "webslicer"])
+        self.assertNotIn("1 more are for other printers.", d.texts)
+        run = render("KILN_PLUGINS", {"ACTION": "install",
+                                      "PLUGIN": "timelapse", "CONFIRM": "1"},
+                     p)
+        self.assertEqual(run.cmds[1], ("INSTALL_PLUGIN", {
+            "NAME": "timelapse", "ENABLE": "1"}))
+
+    def test_ad5x_own_name_and_compatible_shown(self):
+        # Any of the printer's compatible names counts
+        p = ad5x_printer(timelapse=["flashforge,ad5x"],
+                         webslicer=["ingenic,x2600", "flashforge,creator5"])
+        self.assertEqual(self.install_page(p)[1],
+                         ["timelapse", "webslicer"])
+
+    def test_ad5x_no_devices_shown(self):
+        p = ad5x_printer()
+        d, offered = self.install_page(p)
+        self.assertEqual(offered, ["timelapse", "webslicer"])
+        self.assertNotIn("1 more are for other printers.", d.texts)
+        # An empty list names no printer: not offered
+        p = ad5x_printer(timelapse=[])
+        self.assertEqual(self.install_page(p)[1], ["webslicer"])
+
+    def test_ad5x_installed_not_hidden(self):
+        p = ad5x_printer(timelapse=["flashforge,creator5"])
+        d = Dialog(render("KILN_PLUGINS", {}, p))
+        self.assertIn("KILN_PLUGINS PLUGIN=spare", [b[1] for b in d.buttons])
+        d = Dialog(render("KILN_PLUGINS", {"PLUGIN": "spare"}, p))
+        self.assertIn("Enable", d.labels())
+        self.assertIn("Remove", d.labels())
+
+    def test_creator5_ad5x_only_hidden(self):
+        p = creator_printer()
+        cat = p["kiln_plugins"]["catalog"]
+        self.assertEqual(cat["webslicer"]["devices"], ["flashforge,ad5x"])
+        d, offered = self.install_page(p)
+        self.assertNotIn("webslicer", offered)
+        self.assertIn("1 more are for other printers.", d.texts)
+        # By its devices, also where the group would let it through
+        cat["webslicer"].update(group="fits", reason="")
+        self.assertNotIn("webslicer", self.install_page(p)[1])
+        with self.assertRaises(ActionError) as cm:
+            render("KILN_PLUGINS", {"ACTION": "install",
+                                    "PLUGIN": "webslicer"}, p)
+        self.assertIn("Made for the AD5X", str(cm.exception))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

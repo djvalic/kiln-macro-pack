@@ -85,15 +85,17 @@ def parse(line):
 
 
 def base_printer():
+    """An idle AD5X as the macros see it (one extruder, a heated bed)"""
     return {
         "print_stats": {"state": "standby"},
         "toolhead": {"homed_axes": "xyz",
                      "position": {"x": 100., "y": 100., "z": 10.},
-                     "axis_maximum": {"z": 230.}},
+                     "axis_maximum": {"z": 230.}, "extruder": "extruder"},
         "configfile": {"settings": {
             "extruder": {"max_temp": 350., "min_extrude_temp": 170.},
             "heater_bed": {"max_temp": 130.}}},
         "extruder": {"target": 0., "temperature": 25.},
+        "heater_bed": {"target": 0., "temperature": 25., "power": 0.},
         "ifs": {"channel": 2},
         "ifs_materials": {"slots": {
             "1": {"type": "PLA", "color": "#FF0000", "temp": 215.,

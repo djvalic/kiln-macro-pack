@@ -520,13 +520,29 @@ class CameraParts(unittest.TestCase):
         self.assertEqual(K.camera_auto({"snap": "always"})["snap"], "off")
 
 
+class FakeTransport:
+    """Moonraker's internal_transport with kiln_os's info endpoint"""
+    def __init__(self, info):
+        self.info = info
+        self.calls = []
+
+    async def call_method(self, method, request_arguments=None, **kw):
+        self.calls.append(method)
+        if isinstance(self.info, Exception):
+            raise self.info
+        return copy.deepcopy(self.info)
+
+
 class FakeServer:
-    def __init__(self, db):
+    def __init__(self, db, info=None):
         self.db = db
         self.remote = {}
         self.events = []
+        self.transport = FakeTransport(info) if info is not None else None
 
     def lookup_component(self, name, default=None):
+        if name == "internal_transport" and self.transport is not None:
+            return self.transport
         return self.db if name == "database" else default
 
     def register_remote_method(self, name, cb):
@@ -553,9 +569,9 @@ def run(coro):
 
 
 class Component(unittest.TestCase):
-    def make(self, data):
+    def make(self, data, info=None):
         db = FakeDB(data)
-        srv = FakeServer(db)
+        srv = FakeServer(db, info)
         comp = K.load_component(Config(srv))
         return comp, srv, db
 
@@ -632,6 +648,159 @@ class Component(unittest.TestCase):
         run(srv.remote["kiln_macro_pack_ui"](action="apply"))
         self.assertTrue(self.console(srv)[0].startswith(
             "!! KILN_MACRO_PACK_UI: database gone"))
+
+
+# Which macros a printer gets (needs, filter_spec)
+
+with open(os.path.join(HERE, "fixtures", "kiln-os-info-ad5x.json")) as f:
+    AD5X_INFO = json.load(f)["1.22"]
+
+
+def other_info(**feats):
+    """kiln_os info of a printer that isn't the AD5X: no IFS, no soak, no
+    setup wizard, no chamber light or camera; FEATS changes device
+    features, a value "pending" one the printer hasn't found yet"""
+    dev = dict(AD5X_INFO["device"], id="other", compatible=["x,y"])
+    f = dict(dev["features"], **{"light.chamber": False, "camera": False,
+                                 "filament.ifs": False})
+    pending = []
+    for k, v in feats.items():
+        k = k.replace("_", ".")
+        if v == "pending":
+            f[k] = False
+            pending.append(k)
+        else:
+            f[k] = v
+    dev.update(features=f, pending=pending)
+    return {"os_version": "v1.3.0", "api_version": "1.22",
+            "features": ["plugins", "3mf_upload", "print_error", "webui"],
+            "device": dev}
+
+
+def macros_of(spec):
+    return [m["macro"] for g in spec["groups"] for m in g["macros"]]
+
+
+class Needs(unittest.TestCase):
+    def test_every_need_is_a_known_name(self):
+        """needs: kiln_os names (docs/api.md) or device names
+        (docs/devices.md), each true on every AD5X image with device
+        features"""
+        for g in SPEC["groups"]:
+            for m in g["macros"]:
+                for n in m.get("needs", []):
+                    with self.subTest(macro=m["macro"], need=n):
+                        if n in K.OS_FEATURES:
+                            # in kiln_os's list since v1.0.1 (plugin API
+                            # 1.12, the pack's oldest)
+                            self.assertIn(n, ("ifs", "soak", "setup_wizard",
+                                              "plugins", "webui"))
+                        else:
+                            self.assertIs(
+                                AD5X_INFO["device"]["features"].get(n),
+                                True)
+
+    def test_other_printer(self):
+        spec, left = K.filter_spec(SPEC, other_info())
+        got = macros_of(spec)
+        for gone in ("KILN_LIGHT", "LED_ON", "KILN_BED_SOAK", "KILN_IFS_LOAD",
+                     "T0", "IFS_TUNE_RUN", "KILN_PID_TUNE", "SETUP_WIZARD",
+                     "KILN_CAMERA_SNAPSHOT"):
+            self.assertNotIn(gone, got)
+        for kept in ("KILN_PREHEAT", "KILN_PURGE", "KILN_PARK",
+                     "KILN_PLUGINS", "KILN_WEBUI", "KILN_SOUND",
+                     "KILN_HOST"):
+            self.assertIn(kept, got)
+        ids = [g["id"] for g in spec["groups"]]
+        self.assertNotIn("ifs", ids)            # every macro left out
+        self.assertNotIn("camera", ids)
+        self.assertIn("light", ids)             # KILN_SOUND is still there
+        self.assertIn("KILN_LIGHT (needs light.chamber)", left["hidden"])
+        self.assertIn("KILN_SHAPER_TUNE (needs setup_wizard)",
+                      left["hidden"])
+        self.assertEqual(left["waiting"], [])
+        # SPEC itself unchanged
+        self.assertIn("KILN_LIGHT", macros_of(SPEC))
+
+    def test_pending_and_unknown(self):
+        spec, left = K.filter_spec(SPEC, other_info(camera="pending"))
+        self.assertIn("KILN_CAMERA_STATUS (needs camera)", left["waiting"])
+        self.assertNotIn("KILN_CAMERA_STATUS", macros_of(spec))
+        # A name this image's registry doesn't list: there
+        info = other_info()
+        del info["device"]["features"]["light.chamber"]
+        self.assertIn("KILN_LIGHT", macros_of(K.filter_spec(SPEC, info)[0]))
+        # No device object, or no info: all
+        for info in ({"features": ["ifs", "soak", "setup_wizard",
+                                   "plugins", "webui"]}, None, "x", {}):
+            self.assertEqual(K.filter_spec(SPEC, info)[0]["groups"],
+                             SPEC["groups"])
+
+    def test_left_out_comes_later(self):
+        """A macro left out isn't recorded as offered: once the printer
+        has what it needs, the next start adds it"""
+        cur = s66_fluidd()
+        rec = K.new_record()
+        spec, _ = K.filter_spec(SPEC, other_info())
+        first, _ = K.fluidd_apply(cur, rec, spec)
+        self.assertNotIn("kiln_light", by_name(first))
+        self.assertNotIn("kiln_light", rec["fluidd"]["offered"])
+        self.assertNotIn("camera", rec["fluidd"]["offered_groups"])
+        spec, _ = K.filter_spec(SPEC, other_info(
+            light_chamber=True, camera=True))
+        second, notes = K.fluidd_apply(first, rec, spec)
+        self.assertEqual(by_name(second)["kiln_light"]["categoryId"],
+                         "ad5x-light")
+        self.assertIn("kiln-macro-pack-camera",
+                      [c["id"] for c in second["categories"]])
+        # Mainsail the same
+        ms_rec = K.new_record()
+        spec, _ = K.filter_spec(SPEC, other_info())
+        ms, _ = K.mainsail_apply(s66_mainsail(), ms_rec, spec)
+        names = {x["name"] for g in ms["macrogroups"].values()
+                 for x in g["macros"]}
+        self.assertNotIn("KILN_LIGHT", names)
+        spec, _ = K.filter_spec(SPEC, other_info(light_chamber=True))
+        ms, _ = K.mainsail_apply(ms, ms_rec, spec)
+        names = {x["name"] for g in ms["macrogroups"].values()
+                 for x in g["macros"]}
+        self.assertIn("KILN_LIGHT", names)
+
+
+class ComponentNeeds(unittest.TestCase):
+    make = Component.make
+    console = Component.console
+
+    def test_start_asks_kiln_os(self):
+        comp, srv, db = self.make({"fluidd": {"macros": s66_fluidd()},
+                                   "mainsail": {"macros": s66_mainsail()}},
+                                  info=other_info())
+        run(comp.component_init())
+        self.assertEqual(srv.transport.calls, ["machine.kiln_os.info"])
+        self.assertNotIn("kiln_light", by_name(db.data["fluidd"]["macros"]))
+        run(srv.remote["kiln_macro_pack_ui"](action="status"))
+        out = self.console(srv)
+        self.assertTrue(any(l.startswith("// Left out, this printer doesn't "
+                                         "have what they need: KILN_LIGHT")
+                            for l in out), out)
+
+    def test_ad5x_same_as_without_info(self):
+        start = {"fluidd": {"macros": s66_fluidd()},
+                 "mainsail": {"macros": s66_mainsail_groups()}}
+        a, srv_a, db_a = self.make(copy.deepcopy(start), info=AD5X_INFO)
+        b, srv_b, db_b = self.make(copy.deepcopy(start))
+        run(a.component_init())
+        run(b.component_init())
+        self.assertEqual(db_a.data, db_b.data)
+        run(srv_a.remote["kiln_macro_pack_ui"](action="status"))
+        run(srv_b.remote["kiln_macro_pack_ui"](action="status"))
+        self.assertEqual(self.console(srv_a), self.console(srv_b))
+
+    def test_kiln_os_not_answering(self):
+        comp, srv, db = self.make({"fluidd": {"macros": s66_fluidd()}},
+                                  info=RuntimeError("No method"))
+        run(comp.component_init())
+        self.assertIn("kiln_light", by_name(db.data["fluidd"]["macros"]))
 
 
 if __name__ == "__main__":
